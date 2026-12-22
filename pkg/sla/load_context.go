@@ -59,8 +59,6 @@ type parserContextLoadState struct {
 	commits []ContextSet
 }
 
-var parserContextLoadStateMap sync.Map
-
 // LoadContext mirrors ParserContext::loadContext() behind an explicit cache hook.
 func (ctx *ParserContext) LoadContext(hooks LoadContextHooks) error {
 	if ctx == nil {
@@ -219,12 +217,7 @@ func loadStateForParserContext(ctx *ParserContext) *parserContextLoadState {
 	if ctx == nil {
 		return &parserContextLoadState{}
 	}
-	if state, ok := parserContextLoadStateMap.Load(ctx); ok {
-		return state.(*parserContextLoadState)
-	}
-	state := &parserContextLoadState{}
-	actual, _ := parserContextLoadStateMap.LoadOrStore(ctx, state)
-	return actual.(*parserContextLoadState)
+	return &ctx.loadState
 }
 
 func cloneContextWords(words []uint64) []uint64 {

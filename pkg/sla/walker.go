@@ -159,6 +159,8 @@ type ParserContext struct {
 	// When N2Addr is invalid, this callback can derive inst_next2 on demand.
 	n2Resolver  func() (address.Address, bool)
 	n2Resolving bool
+	// Owned by the context, so queued commits are freed together with it.
+	loadState parserContextLoadState
 }
 
 // NewParserContext allocates a minimal context with an empty constructor root.
