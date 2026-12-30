@@ -12,6 +12,7 @@ import (
 
 // TypeFactory interns structurally identical data-types into canonical instances.
 type TypeFactory struct {
+	bases  map[baseKey]*Base
 	mu     sync.Mutex
 	intern map[string]Datatype
 	// canon holds every instance Intern has returned. Interning is
@@ -20,6 +21,12 @@ type TypeFactory struct {
 	canon map[Datatype]struct{}
 	// codeProtos are the prototypes of named function types.
 	codeProtos map[Datatype]*HostFunction
+}
+
+type baseKey struct {
+	size int32
+	meta metatype
+	name string
 }
 
 func NewTypeFactory() *TypeFactory {
@@ -111,25 +118,27 @@ func (f *TypeFactory) GetBase(size int32, meta metatype, name string) Datatype {
 	if meta == TYPE_FLOAT {
 		name = coreFloatName(name, size)
 	}
-	key := fmt.Sprintf("base:%d:%d:%s", size, meta, name)
-	if core, ok := coreBaseName(size, meta, name); ok {
-		// An unnamed request and every alias of the core type's name are one
-		// cache slot: getBase(4,TYPE_INT) is the "int" core type, so values
-		// typed through either spelling share the identical data-type. The
-		// unnamed spelling keeps the empty display name it always printed by.
-		// C++ parity: TypeFactory::getBase (typecache[size][meta]).
-		key = fmt.Sprintf("base:%d:%d:core", size, meta)
+	core, ok := coreBaseName(size, meta, name)
+	if ok {
 		name = ""
-		value := NewBase(size, meta, name)
-		value.name = core
-		value.alignSize = primitiveAlignSize(size)
-		value.alignment = primitiveAlignment(value.alignSize)
-		return f.internBase(key, value)
+	}
+	key := baseKey{size, meta, name}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if b := f.bases[key]; b != nil {
+		return b
 	}
 	value := NewBase(size, meta, name)
+	if ok {
+		value.name = core
+	}
 	value.alignSize = primitiveAlignSize(size)
 	value.alignment = primitiveAlignment(value.alignSize)
-	return f.internBase(key, value)
+	if f.bases == nil {
+		f.bases = make(map[baseKey]*Base)
+	}
+	f.bases[key] = value
+	return value
 }
 
 // getSpelling returns a base type that only carries a declaration spelling of
@@ -178,7 +187,7 @@ func coreBaseName(size int32, meta metatype, name string) (string, bool) {
 		}
 	case TYPE_UNKNOWN:
 		if size >= 1 && size <= 8 {
-			names = []string{fmt.Sprintf("undefined%d", size), "unknown"}
+			names = []string{undefinedNames[size], "unknown"}
 		}
 	case TYPE_BOOL:
 		if size == 1 {
@@ -204,6 +213,7 @@ func coreBaseName(size int32, meta metatype, name string) (string, bool) {
 // C++ parity: TypeFactory::setDefaultAlignmentMap / decodeAlignmentMap.
 // Known mismatch: the map is not read from the cspec.
 var primitiveAlignMap = [...]int32{1, 1, 2, 2, 4, 4, 4, 4, 8}
+var undefinedNames = [...]string{"", "undefined1", "undefined2", "undefined3", "undefined4", "undefined5", "undefined6", "undefined7", "undefined8"}
 
 // primitiveAlignment is the expected alignment of a primitive of the given
 // aligned size. C++ parity: TypeFactory::getAlignment.

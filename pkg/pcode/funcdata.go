@@ -650,7 +650,7 @@ func (fd *Funcdata) resolveStackSpace(model *ProtoModel) {
 	if model == nil || model.StackSpace != nil {
 		return
 	}
-	for _, vn := range fd.vbank.AllVarnodes() {
+	for vn := range fd.vbank.byLocation {
 		if vn == nil || vn.Space() == nil {
 			continue
 		}
@@ -669,20 +669,20 @@ func (fd *Funcdata) CalcNZMask() {
 		op   *PcodeOp
 		slot int
 	}
-	alive := func() []*PcodeOp {
-		out := make([]*PcodeOp, 0)
-		for _, op := range fd.obank.AllOps() {
-			if op != nil && !op.IsDead() {
-				out = append(out, op)
+	alive := func(yield func(*PcodeOp) bool) {
+		for _, chunk := range fd.obank.sorted.chunks {
+			for _, op := range chunk {
+				if op != nil && !op.IsDead() && !yield(op) {
+					return
+				}
 			}
 		}
-		return out
-	}()
+	}
 
 	// Phase 1: DFS post-order. Compute each output's local nzmask from its inputs,
 	// seeding leaf (unwritten) Varnodes. Loop back-edges of MULTIEQUALs are clipped
 	// so the DFS terminates without depending on not-yet-computed cyclic values.
-	for _, root := range alive {
+	for root := range alive {
 		if root.HasFlag(PcodeOpMark) {
 			continue
 		}
@@ -728,7 +728,7 @@ func (fd *Funcdata) CalcNZMask() {
 	// Phase 2: clear marks, seed worklist with MULTIEQUALs (the only ops whose
 	// inputs may have been clipped), and propagate changes to fixpoint.
 	worklist := make([]*PcodeOp, 0)
-	for _, op := range alive {
+	for op := range alive {
 		op.ClearFlag(PcodeOpMark)
 		if op.Code() == CPUI_MULTIEQUAL {
 			worklist = append(worklist, op)
@@ -744,7 +744,7 @@ func (fd *Funcdata) CalcNZMask() {
 		nzmask := op.getNZMaskLocal(false)
 		if nzmask != vn.NZMask() {
 			vn.SetNZMask(nzmask)
-			for _, desc := range vn.DescendIter() {
+			for _, desc := range vn.descend {
 				if desc != nil && !desc.IsDead() {
 					worklist = append(worklist, desc)
 				}
@@ -961,12 +961,8 @@ func (fd *Funcdata) Spacebase() {
 		}
 		// Snapshot: SplitUses appends new Varnodes at the same location while we
 		// iterate. Newly created bases are marked on the next Spacebase pass.
-		snapshot := append([]*Varnode(nil), fd.vbank.AllVarnodes()...)
+		snapshot := fd.vbank.LocExact(address.Address{Space: point.Space, Offset: point.Offset}, point.Size)
 		for _, vn := range snapshot {
-			if vn == nil || vn.Space() != point.Space ||
-				vn.Offset() != point.Offset || vn.Size() != point.Size {
-				continue
-			}
 			if vn.IsFree() {
 				continue
 			}
@@ -1071,11 +1067,8 @@ func (fd *Funcdata) SyncVarnodesWithSymbols(lm *ScopeLocal, updateDatatypes bool
 		return false
 	}
 	updateOccurred := false
-	for _, vn := range fd.vbank.AllVarnodes() {
+	for vn := range fd.vbank.inSpace(space) {
 		if vn == nil || vn.IsFree() {
-			continue
-		}
-		if vn.Space() != space {
 			continue
 		}
 		addr := vn.Addr()
@@ -1484,7 +1477,7 @@ func (fd *Funcdata) DeleteVarnode(vn *Varnode) {
 // C++ parity: VarnodeBank beginDef(Varnode::input) ordering.
 func (fd *Funcdata) sortedInputVarnodes() []*Varnode {
 	var out []*Varnode
-	for _, vn := range fd.vbank.AllVarnodes() {
+	for vn := range fd.vbank.byLocation {
 		if vn.IsInput() {
 			out = append(out, vn)
 		}

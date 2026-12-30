@@ -365,6 +365,17 @@ func (vb *VarnodeBank) AllVarnodes() []*Varnode {
 	return vb.locTree.all()
 }
 
+// Only for passes that leave the location index unchanged.
+func (vb *VarnodeBank) byLocation(yield func(*Varnode) bool) {
+	for _, chunk := range vb.locTree.chunks {
+		for _, vn := range chunk {
+			if !yield(vn) {
+				return
+			}
+		}
+	}
+}
+
 // LocRange returns all varnodes whose address overlaps [addr, addr+size)
 // within the given space, in loc order. The scan starts maxSize bytes before
 // the range: no Varnode starting earlier can reach into it.
@@ -401,10 +412,12 @@ func (vb *VarnodeBank) LocExact(addr address.Address, size int32) []*Varnode {
 	var result []*Varnode
 	for p := vb.lowerLoc(addr.Space, addr.Offset, size); ; p = vb.locTree.next(p) {
 		vn := vb.locTree.at(p)
-		if vn == nil || vn.loc != addr || vn.size != size {
+		if vn == nil || spaceOrder(vn.Space()) != spaceOrder(addr.Space) || vn.Offset() != addr.Offset || vn.size != size {
 			break
 		}
-		result = append(result, vn)
+		if vn.Space() == addr.Space {
+			result = append(result, vn)
+		}
 	}
 	return result
 }
@@ -413,17 +426,25 @@ func (vb *VarnodeBank) LocExact(addr address.Address, size int32) []*Varnode {
 // C++ parity: VarnodeBank space iteration
 func (vb *VarnodeBank) BySpace(spc *address.Space) []*Varnode {
 	var result []*Varnode
-	so := spaceOrder(spc)
-	for p := vb.lowerLoc(spc, 0, 0); ; p = vb.locTree.next(p) {
-		vn := vb.locTree.at(p)
-		if vn == nil || spaceOrder(vn.loc.Space) != so {
-			break
-		}
-		if vn.loc.Space == spc {
-			result = append(result, vn)
-		}
+	for vn := range vb.inSpace(spc) {
+		result = append(result, vn)
 	}
 	return result
+}
+
+func (vb *VarnodeBank) inSpace(spc *address.Space) func(func(*Varnode) bool) {
+	return func(yield func(*Varnode) bool) {
+		so := spaceOrder(spc)
+		for p := vb.lowerLoc(spc, 0, 0); ; p = vb.locTree.next(p) {
+			vn := vb.locTree.at(p)
+			if vn == nil || spaceOrder(vn.loc.Space) != so {
+				break
+			}
+			if vn.loc.Space == spc && !yield(vn) {
+				return
+			}
+		}
+	}
 }
 
 // spaceOrder is the space's position in Varnode location order. The constant

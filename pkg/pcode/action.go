@@ -815,6 +815,15 @@ func (p *ActionPool) processOp(data *Funcdata) int {
 
 // Apply visits every op in sequence and gives matching rules a chance to fire.
 func (p *ActionPool) Apply(data *Funcdata) int {
+	// A forward pass can leave an entire chain of unused inputs behind
+	// the cursor. Only drain it when no other rule changed the graph.
+	var removal *RuleEarlyRemoval
+	before, removed := p.count, uint32(0)
+	if p.status != ActionStatusMid && p.flags&ActionRuleRepeatApply != 0 && len(p.allRules) > 0 {
+		if r, ok := p.allRules[0].(*RuleEarlyRemoval); ok && !r.IsDisabled() && r.GetBreakPoint() == 0 && !ruleTrace && !ruleTraceOps {
+			removal, removed = r, r.GetNumApply()
+		}
+	}
 	if p.status != ActionStatusMid {
 		p.beginTraversal(data)
 		p.ruleIndex = 0
@@ -825,6 +834,9 @@ func (p *ActionPool) Apply(data *Funcdata) int {
 		if p.processOp(data) != 0 {
 			return -1
 		}
+	}
+	if removal != nil && p.count > before && p.count-before == int(removal.GetNumApply()-removed) {
+		p.count += removal.drain(data)
 	}
 	return 0
 }

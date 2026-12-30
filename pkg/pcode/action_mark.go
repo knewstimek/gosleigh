@@ -558,7 +558,7 @@ func (a *ActionMarkImplied) Apply(data *Funcdata) int {
 			}
 		}
 	}
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	for vn := range data.GetVarnodeBank().byLocation {
 		if vn == nil || vn.IsFree() || vn.IsExplicit() || vn.IsImplied() {
 			continue
 		}

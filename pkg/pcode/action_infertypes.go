@@ -96,7 +96,7 @@ func (a *ActionInferTypes) Apply(data *Funcdata) int {
 	}
 	inferBuildLocaltypes(data, tf)
 
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	for vn := range data.GetVarnodeBank().byLocation {
 		if !inferProcessed(vn) {
 			continue
 		}
@@ -147,7 +147,7 @@ func inferGetLocalType(vn *Varnode, tf *TypeFactory) (Datatype, bool) {
 			return ct, true
 		}
 	}
-	for _, op := range vn.DescendIter() {
+	for _, op := range vn.descend {
 		if op == nil {
 			continue
 		}
@@ -178,7 +178,7 @@ func inferGetLocalType(vn *Varnode, tf *TypeFactory) (Datatype, bool) {
 // inferBuildLocaltypes seeds tempType on each processed Varnode from getLocalType.
 // C++ parity: ActionInferTypes::buildLocaltypes (coreaction.cc:5019-5048).
 func inferBuildLocaltypes(data *Funcdata, tf *TypeFactory) {
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	for vn := range data.GetVarnodeBank().byLocation {
 		if !inferProcessed(vn) {
 			continue
 		}
@@ -206,7 +206,7 @@ func inferBuildLocaltypes(data *Funcdata, tf *TypeFactory) {
 // Varnode::updateType (varnode.cc:456-464).
 func inferWriteBack(data *Funcdata) bool {
 	change := false
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	for vn := range data.GetVarnodeBank().byLocation {
 		if !inferProcessed(vn) {
 			continue
 		}
@@ -249,8 +249,8 @@ type propagationState struct {
 	inslot  int
 }
 
-func newPropagationState(vn *Varnode) *propagationState {
-	p := &propagationState{vn: vn, descend: vn.DescendIter()}
+func newPropagationState(vn *Varnode) propagationState {
+	p := propagationState{vn: vn, descend: vn.descend}
 	if len(p.descend) > 0 {
 		p.op = p.descend[0]
 		p.iterIdx = 1
@@ -301,10 +301,10 @@ func (p *propagationState) step() {
 // the data-flow graph, visiting each Varnode at most once.
 // C++ parity: ActionInferTypes::propagateOneType (coreaction.cc:5183-5209).
 func inferPropagateOneType(data *Funcdata, tf *TypeFactory, root *Varnode) {
-	stack := []*propagationState{newPropagationState(root)}
+	stack := []propagationState{newPropagationState(root)}
 	root.SetMark()
 	for len(stack) > 0 {
-		ptr := stack[len(stack)-1]
+		ptr := &stack[len(stack)-1]
 		if !ptr.valid() {
 			ptr.vn.ClearMark()
 			stack = stack[:len(stack)-1]
@@ -1158,7 +1158,7 @@ func inferPropagateSpacebaseRef(data *Funcdata, tf *TypeFactory, spcvn *Varnode,
 	at := func(off uint64) address.Address {
 		return address.Address{Space: spc, Offset: wrapSpaceOffset(spc, off)}
 	}
-	for _, op := range spcvn.DescendIter() {
+	for _, op := range spcvn.descend {
 		switch op.Code() {
 		case CPUI_COPY:
 			inferPropagateRef(data, tf, op.Output(), at(0))

@@ -384,8 +384,8 @@ func hintType(vn *Varnode) Datatype {
 // gatherVarnodes adds a fixed hint for every stack Varnode that actively
 // holds a value. C++ parity: MapState::gatherVarnodes.
 func (ms *mapState) gatherVarnodes(fd *Funcdata) {
-	for _, vn := range fd.GetVarnodeBank().AllVarnodes() {
-		if vn.IsFree() || vn.Space() != ms.space {
+	for vn := range fd.GetVarnodeBank().inSpace(ms.space) {
+		if vn.IsFree() {
 			continue
 		}
 		if !vn.IsWritten() {
@@ -806,8 +806,8 @@ func (sl *ScopeLocal) addLockedParamSymbol(vn *Varnode) {
 func (sl *ScopeLocal) fakeInputSymbols(fd *Funcdata) {
 	space := sl.SpaceID()
 	var inputs []*Varnode
-	for _, vn := range fd.GetVarnodeBank().AllVarnodes() {
-		if vn.IsInput() && vn.Space() == space {
+	for vn := range fd.GetVarnodeBank().inSpace(space) {
+		if vn.IsInput() {
 			inputs = append(inputs, vn)
 		}
 	}

@@ -16,7 +16,6 @@ package pcode
 
 import (
 	"fmt"
-	"sort"
 
 	"github.com/knewstimek/gosleigh/pkg/address"
 )
@@ -2205,7 +2204,7 @@ func (a *ActionDirectWrite) Apply(data *Funcdata) int {
 	}
 
 	// Phase 1: collect legal inputs and auto-direct writes.
-	for _, vn := range bank.AllVarnodes() {
+	for vn := range bank.byLocation {
 		if vn == nil {
 			continue
 		}
@@ -2517,14 +2516,7 @@ func (a *ActionLaneDivide) Apply(data *Funcdata) int {
 // varnodesAtLoc lists the live Varnodes of exactly (addr, sz) in
 // VarnodeLocSet order. C++ parity: Funcdata::beginLoc(sz,addr)/endLoc.
 func (fd *Funcdata) varnodesAtLoc(addr address.Address, sz int32) []*Varnode {
-	var res []*Varnode
-	for _, vn := range fd.vbank.AllVarnodes() {
-		if vn != nil && vn.Space() == addr.Space && vn.Offset() == addr.Offset && vn.Size() == sz {
-			res = append(res, vn)
-		}
-	}
-	sort.SliceStable(res, func(i, j int) bool { return CompareLocDef(res[i], res[j]) < 0 })
-	return res
+	return fd.vbank.LocExact(addr, sz)
 }
 
 // ActionLikelyTrash zeroes out reads of register locations that the compiler

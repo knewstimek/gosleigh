@@ -50,7 +50,7 @@ func ensureHighForVarnode(vn *Varnode) *HighVariable {
 }
 
 func assignInitialHighVariables(data *Funcdata) {
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	for vn := range data.GetVarnodeBank().byLocation {
 		if vn == nil || vn.IsFree() || vn.IsConstant() || vn.IsAnnotation() {
 			continue
 		}

@@ -81,8 +81,9 @@ func (p *PrintC) Emit(fd *Funcdata) (string, error) {
 }
 
 type printCState struct {
-	printer *PrintC
-	fd      *Funcdata
+	registerSet map[string]struct{}
+	printer     *PrintC
+	fd          *Funcdata
 	// localNames caches the local scope's symbol names (isNameUsed).
 	localNames map[string]bool
 	// opStack holds the ops whose expressions are being rendered, innermost
@@ -5312,12 +5313,14 @@ func (s *printCState) isKnownRegisterName(name string) bool {
 	if s == nil || s.printer == nil || len(s.printer.registerNames) == 0 {
 		return false
 	}
-	for _, regName := range s.printer.registerNames {
-		if regName == name {
-			return true
+	if s.registerSet == nil {
+		s.registerSet = make(map[string]struct{}, len(s.printer.registerNames))
+		for _, regName := range s.printer.registerNames {
+			s.registerSet[regName] = struct{}{}
 		}
 	}
-	return false
+	_, known := s.registerSet[name]
+	return known
 }
 
 func (s *printCState) isMachineGeneratedName(name string) bool {

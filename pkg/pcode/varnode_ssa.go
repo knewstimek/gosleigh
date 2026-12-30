@@ -76,12 +76,14 @@ const (
 // Distinct from VarnodeData which is just a raw storage triple.
 // C++ parity: varnode.hh Varnode
 type Varnode struct {
-	flags       uint32          // VarnodeXxx flags
-	addlFlags   uint16          // additional flags
-	size        int32           // size in bytes
-	createIndex uint32          // monotonic creation ID (unique within VarnodeBank)
-	mergeGroup  int16           // forced-merge group number
-	loc         address.Address // storage location
+	flags         uint32 // VarnodeXxx flags
+	addlFlags     uint16 // additional flags
+	consumeSeen   bool
+	consumeQueued bool
+	size          int32           // size in bytes
+	createIndex   uint32          // monotonic creation ID (unique within VarnodeBank)
+	mergeGroup    int16           // forced-merge group number
+	loc           address.Address // storage location
 
 	// SSA links
 	def     *PcodeOp   // defining operation (nil if input or free)

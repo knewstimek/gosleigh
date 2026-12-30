@@ -279,18 +279,23 @@ func vnGetCover(vn *Varnode) *Cover {
 	return c
 }
 
+type blockInstance struct {
+	vn    *Varnode
+	block *CoverBlock
+}
+
 // gatherBlockVarnodes collects instances of hv whose individual Cover has a
 // level > 1 intersection with unionCover on block blk.
 // C++ parity: HighIntersectTest::gatherBlockVarnodes (variable.cc:947)
-func gatherBlockVarnodes(hv *HighVariable, blk int32, unionCover *Cover) []*Varnode {
-	var res []*Varnode
+func gatherBlockVarnodes(hv *HighVariable, blk int32, unionCover *Cover) []blockInstance {
+	var res []blockInstance
 	for _, vn := range hv.instances {
 		if vn == nil {
 			continue
 		}
 		vnCov := vnGetCover(vn)
 		if vnCov.IntersectByBlock(blk, unionCover) > 1 {
-			res = append(res, vn)
+			res = append(res, blockInstance{vn, vnCov.blocks[blk]})
 		}
 	}
 	return res
@@ -300,7 +305,10 @@ func gatherBlockVarnodes(hv *HighVariable, blk int32, unionCover *Cover) []*Varn
 // blist on block blk.  A real intersection is one not explained by copy
 // shadowing.  Returns true when merging would be unsafe.
 // C++ parity: HighIntersectTest::testBlockIntersection (variable.cc:968)
-func testBlockIntersection(hv *HighVariable, blk int32, bCover *Cover, relOff int64, blist []*Varnode) bool {
+func testBlockIntersection(hv *HighVariable, blk int32, bCover *Cover, relOff int64, blist []blockInstance) bool {
+	if len(blist) == 0 {
+		return false
+	}
 	for _, vn := range hv.instances {
 		if vn == nil {
 			continue
@@ -309,12 +317,9 @@ func testBlockIntersection(hv *HighVariable, blk int32, bCover *Cover, relOff in
 		if vnCov.IntersectByBlock(blk, bCover) < 2 {
 			continue
 		}
-		for _, vn2 := range blist {
-			if vn2 == nil {
-				continue
-			}
-			vn2Cov := vnGetCover(vn2)
-			if vn2Cov.IntersectByBlock(blk, vnCov) > 1 {
+		for _, candidate := range blist {
+			vn2 := candidate.vn
+			if candidate.block.Intersect(vnCov.blocks[blk]) > 1 {
 				if vn.Size() == vn2.Size() {
 					if !vn.CopyShadow(vn2) {
 						return true
@@ -1322,7 +1327,7 @@ func (m *Merge) mergeRequired() {
 func (m *Merge) mergeByDatatype() {
 	var highlist []*HighVariable
 	seen := make(map[*HighVariable]bool)
-	for _, vn := range m.fd.GetVarnodeBank().AllVarnodes() {
+	for vn := range m.fd.GetVarnodeBank().byLocation {
 		if vn == nil || vn.IsFree() {
 			continue
 		}

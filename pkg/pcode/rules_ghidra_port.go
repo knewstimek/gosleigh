@@ -327,18 +327,57 @@ func NewRuleEarlyRemoval(group string) *RuleEarlyRemoval {
 // is allowed in the output's space.
 // C++ parity: ruleaction.cc RuleEarlyRemoval::applyOp.
 func (r *RuleEarlyRemoval) apply(op *PcodeOp, data *Funcdata) int {
-	if op.IsCall() || op.IsIndirectSource() {
-		return 0
-	}
-	vn := op.Output()
-	if vn == nil || !vn.HasNoDescend() || vn.IsAutoLive() {
-		return 0
-	}
-	if spc := vn.Space(); spc != nil && spaceDoesDeadcode(spc) && !data.deadRemovalAllowedSeen(spc) {
+	if !canRemoveEarly(op, data) {
 		return 0
 	}
 	data.OpDestroy(op)
 	return 1
+}
+
+func canRemoveEarly(op *PcodeOp, data *Funcdata) bool {
+	if op.IsCall() || op.IsIndirectSource() {
+		return false
+	}
+	vn := op.Output()
+	if vn == nil || !vn.HasNoDescend() || vn.IsAutoLive() {
+		return false
+	}
+	if spc := vn.Space(); spc != nil && spaceDoesDeadcode(spc) && !data.deadRemovalAllowedSeen(spc) {
+		return false
+	}
+	return true
+}
+
+func (r *RuleEarlyRemoval) drain(data *Funcdata) int {
+	var pending []*PcodeOp
+	for _, chunk := range data.obank.sorted.chunks {
+		for _, op := range chunk {
+			if !op.IsDead() && op.Output() != nil && op.Output().HasNoDescend() {
+				pending = append(pending, op)
+			}
+		}
+	}
+	n := 0
+	for len(pending) > 0 {
+		op := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if op.IsDead() {
+			continue
+		}
+		r.countTests++
+		if !canRemoveEarly(op, data) {
+			continue
+		}
+		for _, in := range op.inputs {
+			if in != nil && in.Def() != nil {
+				pending = append(pending, in.Def())
+			}
+		}
+		data.OpDestroy(op)
+		n++
+	}
+	r.countApply += uint32(n)
+	return n
 }
 
 type RuleCollapseConstants struct{ batchRule }

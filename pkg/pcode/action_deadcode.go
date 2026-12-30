@@ -135,7 +135,7 @@ func (a *ActionDeadCode) applyConsume(data *Funcdata) int {
 		if sp == nil || !spaceDoesDeadcode(sp) || !data.deadRemovalAllowed(sp) {
 			continue // Don't eliminate if the space has not been heritaged
 		}
-		if !ca.vacuous[vn] { // Not even vacuously consumed
+		if !vn.consumeSeen { // Not even vacuously consumed
 			if op.IsCall() {
 				data.OpUnsetOutput(op) // For calls just get rid of the output
 			} else {
@@ -157,7 +157,7 @@ func (a *ActionDeadCode) neverConsumed(vn *Varnode, data *Funcdata) bool {
 	if vn.Size() > 8 {
 		return false // Not enough precision to really tell
 	}
-	for _, op := range append([]*PcodeOp(nil), vn.DescendIter()...) {
+	for _, op := range vn.DescendIter() {
 		data.OpSetInput(op, data.NewConstant(vn.Size(), 0), op.GetSlot(vn))
 	}
 	op := vn.Def()

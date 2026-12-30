@@ -807,11 +807,10 @@ func ApplyActiveParamModel(fd *Funcdata) bool {
 	}
 	active := NewParamActive(false)
 
-	all := fd.GetVarnodeBank().AllVarnodes()
 	activeParamKeys := make(map[trialKey]struct{})
-	filtered := make([]*Varnode, 0, len(all))
+	var filtered []*Varnode
 
-	for _, vn := range all {
+	for vn := range fd.GetVarnodeBank().byLocation {
 		if vn == nil || vn.Space() == nil {
 			continue
 		}
@@ -846,7 +845,7 @@ func ApplyActiveParamModel(fd *Funcdata) bool {
 	if active.NumUsed() == 0 {
 		return false
 	}
-	for _, vn := range all {
+	for vn := range fd.GetVarnodeBank().byLocation {
 		if vn == nil {
 			continue
 		}

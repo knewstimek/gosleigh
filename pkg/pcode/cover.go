@@ -435,12 +435,13 @@ func (c *Cover) IntersectList(op2 *Cover, level int) []int32 {
 		return nil
 	}
 	var out []int32
-	for idx, cb := range c.blocks {
-		cb2, ok := op2.blocks[idx]
-		if !ok {
-			continue
-		}
-		if cb.Intersect(cb2) >= level {
+	smaller := c.blocks
+	if len(op2.blocks) < len(smaller) {
+		smaller = op2.blocks
+	}
+	for idx := range smaller {
+		cb, cb2 := c.blocks[idx], op2.blocks[idx]
+		if cb != nil && cb2 != nil && cb.Intersect(cb2) >= level {
 			out = append(out, idx)
 		}
 	}

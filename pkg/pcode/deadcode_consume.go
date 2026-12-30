@@ -31,15 +31,10 @@ import "math/bits"
 //     are <= 8 bytes.
 type consumeAnalysis struct {
 	worklist []*Varnode
-	vacuous  map[*Varnode]bool // C++ Varnode::isConsumeVacuous
-	inList   map[*Varnode]bool // C++ Varnode::isConsumeList
 }
 
 func newConsumeAnalysis() *consumeAnalysis {
-	return &consumeAnalysis{
-		vacuous: make(map[*Varnode]bool),
-		inList:  make(map[*Varnode]bool),
-	}
+	return &consumeAnalysis{}
 }
 
 // coveringMask smears the highest set bit of val down to bit 0.
@@ -83,15 +78,13 @@ func (c *consumeAnalysis) push(val uint64, vn *Varnode) {
 		return
 	}
 	newval := (val | vn.Consumed()) & maskForSize(vn.Size())
-	if newval == vn.Consumed() && c.vacuous[vn] {
+	if newval == vn.Consumed() && vn.consumeSeen {
 		return
 	}
-	c.vacuous[vn] = true
-	if !c.inList[vn] {
-		c.inList[vn] = true
-		if vn.IsWritten() {
-			c.worklist = append(c.worklist, vn)
-		}
+	vn.consumeSeen = true
+	if !vn.consumeQueued && vn.IsWritten() {
+		vn.consumeQueued = true
+		c.worklist = append(c.worklist, vn)
 	}
 	vn.SetConsumed(newval)
 }
@@ -103,7 +96,7 @@ func (c *consumeAnalysis) propagate() {
 	vn := c.worklist[len(c.worklist)-1]
 	c.worklist = c.worklist[:len(c.worklist)-1]
 	outc := vn.Consumed()
-	c.inList[vn] = false
+	vn.consumeQueued = false
 
 	op := vn.Def()
 	if op == nil {
@@ -252,7 +245,7 @@ func (c *consumeAnalysis) propagate() {
 		c.push(all(outc), op.Input(3))
 	case CPUI_ZPULL, CPUI_SPULL:
 		a = (uint64(1) << uint(op.Input(2).Offset())) - 1 // Pull mask
-		a &= outc                                        // Consumed bits of mask
+		a &= outc                                         // Consumed bits of mask
 		a <<= uint(op.Input(1).Offset())
 		c.push(a, op.Input(0))
 		c.push(all(outc), op.Input(1))
@@ -279,10 +272,9 @@ func (c *consumeAnalysis) propagate() {
 // seeding sinks and propagating backward to fixpoint. C++ parity: the consume
 // portion of ActionDeadCode::apply (coreaction.cc 3936-4034).
 func (c *consumeAnalysis) computeConsumed(data *Funcdata) {
-	// Clear consume on all Varnodes (C++ 3949-3957). The vacuous/list bookkeeping
-	// lives in this analysis (Go maps) rather than on the Varnode.
-	// addrforce survives only on direct writes. C++ parity: ActionDeadCode::apply.
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	// A zero mask can still be a reached value. Clear both on each pass.
+	for vn := range data.GetVarnodeBank().byLocation {
+		vn.consumeSeen, vn.consumeQueued = false, false
 		vn.SetConsumed(0)
 		if vn.IsAddrForce() && !vn.IsDirectWrite() {
 			vn.ClearFlags(VarnodeAddrForce)
@@ -293,7 +285,7 @@ func (c *consumeAnalysis) computeConsumed(data *Funcdata) {
 	// treated as consumed, so nothing written there (a global store before
 	// ram is heritaged) is lost before data-flow can see its readers.
 	// C++ parity: ActionDeadCode::apply "Set pre-live registers" loop.
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	for vn := range data.GetVarnodeBank().byLocation {
 		if sp := vn.Space(); sp != nil && !data.deadRemovalAllowed(sp) {
 			c.push(^uint64(0), vn)
 		}
@@ -301,7 +293,10 @@ func (c *consumeAnalysis) computeConsumed(data *Funcdata) {
 
 	returnConsume := gatherConsumedReturn(data)
 
-	for _, op := range data.GetPcodeOpBank().AliveOps() {
+	for _, op := range data.obank.aliveList.ops {
+		if op == nil {
+			continue
+		}
 		// Recomputed below from the INDIRECTs that still reference the op.
 		op.ClearFlag(PcodeOpIndirectSource)
 		if op.IsCall() {
@@ -344,8 +339,8 @@ func (c *consumeAnalysis) computeConsumed(data *Funcdata) {
 
 	// Mark consumption of call parameters.
 	// C++ parity: ActionDeadCode::markConsumedParameters (coreaction.cc 3851).
-	for _, op := range data.GetPcodeOpBank().AliveOps() {
-		if !op.IsCall() {
+	for _, op := range data.obank.aliveList.ops {
+		if op == nil || !op.IsCall() {
 			continue
 		}
 		fc := data.callSpecsForOp(op)
@@ -393,8 +388,8 @@ func gatherConsumedReturn(data *Funcdata) uint64 {
 		return ^uint64(0)
 	}
 	var consumeVal uint64
-	for _, op := range data.GetPcodeOpBank().AliveOps() {
-		if op.Code() != CPUI_RETURN {
+	for _, op := range data.obank.aliveList.ops {
+		if op == nil || op.Code() != CPUI_RETURN {
 			continue
 		}
 		if op.NumInput() > 1 {

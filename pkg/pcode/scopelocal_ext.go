@@ -71,6 +71,7 @@ type TypeRecommendation struct {
 // We use a side table to keep ScopeLocal's declared struct stable and avoid
 // invalidating existing tests that construct it via a struct literal.
 type scopeLocalExt struct {
+	bounds      [][2]uint64
 	entries     []*SymbolEntry            // Non-dynamic storage entries
 	dynEntries  []*SymbolEntry            // Dynamic storage entries
 	vnMap       map[*Varnode]*SymbolEntry // Varnode -> resolved SymbolEntry
@@ -168,6 +169,7 @@ func (sl *ScopeLocal) AddSymbol(name string, dt Datatype, addr address.Address, 
 	for i, e := range ext.entries {
 		if e != nil && e.addr.Space == addr.Space && e.addr.Offset == addr.Offset && e.size == size {
 			ext.entries[i] = entry
+			ext.bounds = nil
 			return entry
 		}
 	}
@@ -220,6 +222,7 @@ func (sl *ScopeLocal) RemoveSymbol(sym *Symbol) {
 		}
 	}
 	ext.entries = keep
+	ext.bounds = nil
 	keepDyn := ext.dynEntries[:0]
 	for _, e := range ext.dynEntries {
 		if e != nil && e.symbol != sym {
@@ -262,6 +265,26 @@ func (sl *ScopeLocal) QueryContainer(addr address.Address, size int32, usepoint 
 	return best
 }
 
+// Entries are appended in storage runs, but overlap queries must return
+// the first match in insertion order. Only index complete runs.
+const scopeRun = 32
+
+func (ext *scopeLocalExt) indexRuns() {
+	for len(ext.bounds) < len(ext.entries)/scopeRun {
+		i := len(ext.bounds) * scopeRun
+		lo, hi := ^uint64(0), uint64(0)
+		for _, e := range ext.entries[i : i+scopeRun] {
+			if e != nil && e.size > 0 {
+				lo = min(lo, e.First())
+				if e.Last() > hi {
+					hi = e.Last()
+				}
+			}
+		}
+		ext.bounds = append(ext.bounds, [2]uint64{lo, hi})
+	}
+}
+
 // FindOverlap returns the first SymbolEntry whose storage overlaps the given
 // [addr,addr+size) range. This mirrors ScopeLocal::findOverlap, which is a
 // thinner query than queryContainer: any intersection is enough, the entry
@@ -273,7 +296,18 @@ func (sl *ScopeLocal) FindOverlap(addr address.Address, size int32) *SymbolEntry
 	}
 	target := addr.Offset
 	targetEnd := target + uint64(size) - 1
-	for _, e := range sl.ext().entries {
+	ext := sl.ext()
+	ext.indexRuns()
+	for i := 0; i < len(ext.entries); {
+		if i%scopeRun == 0 && i/scopeRun < len(ext.bounds) {
+			b := ext.bounds[i/scopeRun]
+			if b[1] < target || b[0] > targetEnd {
+				i += scopeRun
+				continue
+			}
+		}
+		e := ext.entries[i]
+		i++
 		if e == nil || e.IsDynamic() {
 			continue
 		}
@@ -544,8 +578,9 @@ func (sl *ScopeLocal) ResetLocalWindowExt() {
 	}
 	ext := sl.ext()
 	ext.entries = nil
+	ext.bounds = nil
 	ext.dynEntries = nil
-	ext.vnMap = make(map[*Varnode]*SymbolEntry)
+	clear(ext.vnMap)
 }
 
 // RestructureVarnode rebuilds the stack-slot symbol layout from the current
@@ -567,7 +602,8 @@ func (sl *ScopeLocal) RestructureVarnode(fd *Funcdata, aliasyes bool) bool {
 	sl.CollectNameRecs()
 	// Drop old entries and vnMap before rebuilding from live varnodes.
 	ext.entries = nil
-	ext.vnMap = make(map[*Varnode]*SymbolEntry)
+	ext.bounds = nil
+	clear(ext.vnMap)
 
 	// Turn the stack Varnodes and the pointers into the frame into RangeHints
 	// and sweep them into a disjoint cover of Symbols.

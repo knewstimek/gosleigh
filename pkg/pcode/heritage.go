@@ -891,25 +891,47 @@ func (h *Heritage) renameRanges(graph *BlockGraph, ranges []renameRange) {
 	if bb == nil {
 		return
 	}
-	h.renameRecurse(bb, graph, make(map[addressKey][]*Varnode), ranges)
+	h.renameRecurse(bb, graph, make(map[addressKey][]*Varnode), indexRenameRanges(ranges))
 }
 
-// inRenameRanges reports whether vn starts inside one of the ranges.
-func inRenameRanges(vn *Varnode, ranges []renameRange) bool {
-	sp, off := vn.Space(), vn.Offset()
+type renameIndex map[*address.Space][][2]uint64
+
+func indexRenameRanges(ranges []renameRange) renameIndex {
+	index := make(renameIndex)
 	for _, r := range ranges {
-		if sp == r.addr.Space && off >= r.addr.Offset && off-r.addr.Offset < uint64(r.size) {
-			return true
+		if r.size <= 0 {
+			continue
+		}
+		first := r.addr.Offset
+		last := first + uint64(r.size) - 1
+		if last < first {
+			last = ^uint64(0)
+		}
+		index[r.addr.Space] = append(index[r.addr.Space], [2]uint64{first, last})
+	}
+	for _, spans := range index {
+		sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+		// Prefix maxima preserve containment when intervals overlap.
+		for i := 1; i < len(spans); i++ {
+			if spans[i][1] < spans[i-1][1] {
+				spans[i][1] = spans[i-1][1]
+			}
 		}
 	}
-	return false
+	return index
+}
+
+func inRenameRanges(vn *Varnode, index renameIndex) bool {
+	spans, off := index[vn.Space()], vn.Offset()
+	i := sort.Search(len(spans), func(i int) bool { return spans[i][0] > off })
+	return i != 0 && off <= spans[i-1][1]
 }
 
 // renameRecurse performs recursive SSA renaming on a single basic block
 // and its dominator children.
 // C++ parity: heritage.cc Heritage::renameRecurse
 func (h *Heritage) renameRecurse(bl *BlockBasic, graph *BlockGraph,
-	varStack map[addressKey][]*Varnode, ranges []renameRange) {
+	varStack map[addressKey][]*Varnode, ranges renameIndex) {
 
 	// Track writes made in this block for stack restoration on exit
 	type stackRecord struct {
@@ -1535,6 +1557,7 @@ func (h *Heritage) Heritage(graph *BlockGraph) {
 	// Ranges of every space are placed first, then renamed in one walk.
 	// C++ parity: Heritage::heritage (placeMultiequals(); rename()).
 	var ranges []renameRange
+	var stores []*PcodeOp
 	reprocessStackCount := 0
 	var stackSpace *address.Space
 	var freeStores []*PcodeOp
@@ -1557,12 +1580,6 @@ func (h *Heritage) Heritage(graph *BlockGraph) {
 			}
 		}
 
-		// Scan all varnodes in this space
-		vns := h.fd.VarnodesBySpace(info.Space)
-		if len(vns) == 0 {
-			continue
-		}
-
 		// Build task list: group varnodes into address ranges. Incremental across
 		// passes -- only ranges containing newly freed varnodes are reprocessed, so
 		// re-running Heritage() on later mainloop iterations does not re-place phis
@@ -1572,7 +1589,7 @@ func (h *Heritage) Heritage(graph *BlockGraph) {
 		// already removed from the space, means data-flow may have been lost.
 		// C++ parity: Heritage::heritage (needwarning, bumpDeadcodeDelay).
 		var warnvn *Varnode
-		for _, vn := range vns {
+		for vn := range h.fd.vbank.inSpace(info.Space) {
 			// Skip dead free varnodes (no def, no uses, not unaffected, not input):
 			// they carry no data-flow to heritage. C++ parity: heritage.cc:2704.
 			if !vn.IsWritten() && vn.HasNoDescend() && !vn.IsUnaffected() && !vn.IsInput() {
@@ -1699,7 +1716,16 @@ func (h *Heritage) Heritage(graph *BlockGraph) {
 			// non-internal location. C++ parity: Heritage::guard
 			// (highPtrPossible -> guardStores).
 			if task.NewAddresses() && !task.Addr.Space.IsUnique() {
-				h.guardStores(task.Addr, task.Size)
+				// Guard insertion adds INDIRECTs, never new stores.
+				if stores == nil {
+					stores = make([]*PcodeOp, 0)
+					for _, op := range h.fd.obank.aliveList.ops {
+						if op != nil && op.Code() == CPUI_STORE {
+							stores = append(stores, op)
+						}
+					}
+				}
+				h.guardStores(task.Addr, task.Size, stores)
 				h.guardLoads(h.fd.queryPropertyFlags(task.Addr, task.Size), task.Addr, task.Size)
 			}
 			reads, writes, inputs = h.Collect(task.Addr, task.Size)
@@ -1847,9 +1873,9 @@ func (h *Heritage) Guard(addr address.Address, size int32, addIndirects bool,
 // C++ parity: heritage.cc Heritage::guardStores.
 // TODO known mismatch: AddrSpace::getContain is not modelled; for the stack,
 // any spacebase-pointer STORE stands in for a store into its container.
-func (h *Heritage) guardStores(addr address.Address, size int32) {
+func (h *Heritage) guardStores(addr address.Address, size int32, stores []*PcodeOp) {
 	spc := addr.Space
-	for _, op := range h.fd.GetPcodeOpBank().AliveOps() {
+	for _, op := range stores {
 		if op.Code() != CPUI_STORE || op.IsDead() {
 			continue
 		}
