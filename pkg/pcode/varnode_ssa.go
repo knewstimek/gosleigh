@@ -155,7 +155,12 @@ func (vn *Varnode) Space() *address.Space { return vn.loc.Space }
 func (vn *Varnode) Offset() uint64        { return vn.loc.Offset }
 func (vn *Varnode) Size() int32           { return vn.size }
 func (vn *Varnode) Def() *PcodeOp         { return vn.def }
-func (vn *Varnode) SetDef(op *PcodeOp)    { vn.def = op }
+func (vn *Varnode) SetDef(op *PcodeOp) {
+	if vn.def != op {
+		vn.def = op
+		vn.high.MarkCoverDirty()
+	}
+}
 func (vn *Varnode) CreateIndex() uint32   { return vn.createIndex }
 func (vn *Varnode) MergeGroup() int16     { return vn.mergeGroup }
 func (vn *Varnode) SetMergeGroup(g int16) { vn.mergeGroup = g }
@@ -173,10 +178,10 @@ func (vn *Varnode) IsZeroExtended(baseSize int32) bool {
 	}
 	return vn.nzm>>(8*uint(baseSize)) == 0
 }
-func (vn *Varnode) SetNZMask(m uint64)    { vn.nzm = m }
-func (vn *Varnode) Consumed() uint64      { return vn.consumed }
-func (vn *Varnode) SetConsumed(c uint64)  { vn.consumed = c }
-func (vn *Varnode) AddlFlags() uint16     { return vn.addlFlags }
+func (vn *Varnode) SetNZMask(m uint64)   { vn.nzm = m }
+func (vn *Varnode) Consumed() uint64     { return vn.consumed }
+func (vn *Varnode) SetConsumed(c uint64) { vn.consumed = c }
+func (vn *Varnode) AddlFlags() uint16    { return vn.addlFlags }
 
 // Additional flag operations
 // C++ parity: varnode.hh Varnode addl_flags accessors
@@ -278,20 +283,20 @@ func (vn *Varnode) IsFree() bool       { return vn.flags&(VarnodeWritten|Varnode
 func (vn *Varnode) IsHeritageKnown() bool {
 	return vn.flags&(VarnodeConstant|VarnodeAnnotation|VarnodeWritten|VarnodeInput) != 0
 }
-func (vn *Varnode) IsImplied() bool    { return vn.flags&VarnodeImplied != 0 }
-func (vn *Varnode) IsExplicit() bool   { return vn.flags&VarnodeExplicit != 0 }
-func (vn *Varnode) IsMark() bool       { return vn.flags&VarnodeMark != 0 }
-func (vn *Varnode) SetMark()           { vn.flags |= VarnodeMark }
-func (vn *Varnode) ClearMark()         { vn.flags &^= VarnodeMark }
+func (vn *Varnode) IsImplied() bool  { return vn.flags&VarnodeImplied != 0 }
+func (vn *Varnode) IsExplicit() bool { return vn.flags&VarnodeExplicit != 0 }
+func (vn *Varnode) IsMark() bool     { return vn.flags&VarnodeMark != 0 }
+func (vn *Varnode) SetMark()         { vn.flags |= VarnodeMark }
+func (vn *Varnode) ClearMark()       { vn.flags &^= VarnodeMark }
 func (vn *Varnode) IsAddrTied() bool {
 	return vn.flags&(VarnodeAddrTied|VarnodeInsert) == (VarnodeAddrTied | VarnodeInsert)
 }
-func (vn *Varnode) IsAddrForce() bool     { return vn.flags&VarnodeAddrForce != 0 }
-func (vn *Varnode) IsPersist() bool       { return vn.flags&VarnodePersist != 0 }
-func (vn *Varnode) IsReadOnly() bool      { return vn.flags&VarnodeReadOnly != 0 }
-func (vn *Varnode) IsVolatile() bool      { return vn.flags&VarnodeVolatile != 0 }
-func (vn *Varnode) IsSpaceBase() bool     { return vn.flags&VarnodeSpaceBase != 0 }
-func (vn *Varnode) IsTypeLock() bool      { return vn.flags&VarnodeTypeLock != 0 }
+func (vn *Varnode) IsAddrForce() bool { return vn.flags&VarnodeAddrForce != 0 }
+func (vn *Varnode) IsPersist() bool   { return vn.flags&VarnodePersist != 0 }
+func (vn *Varnode) IsReadOnly() bool  { return vn.flags&VarnodeReadOnly != 0 }
+func (vn *Varnode) IsVolatile() bool  { return vn.flags&VarnodeVolatile != 0 }
+func (vn *Varnode) IsSpaceBase() bool { return vn.flags&VarnodeSpaceBase != 0 }
+func (vn *Varnode) IsTypeLock() bool  { return vn.flags&VarnodeTypeLock != 0 }
 
 // CopyShadow reports whether vn and op2 hold the same value -- that is,
 // both can be traced back to the same varnode through chains of COPY ops.
@@ -322,20 +327,21 @@ func (vn *Varnode) IsReturnAddress() bool { return vn.flags&VarnodeReturnAddress
 
 // HasNoLocalAlias reports that no pointer into the local frame can reach this
 // storage. C++ parity: Varnode::hasNoLocalAlias.
-func (vn *Varnode) HasNoLocalAlias() bool { return vn.flags&VarnodeNoLocalAlias != 0 }
-func (vn *Varnode) IsPrecisLo() bool      { return vn.flags&VarnodePrecisLo != 0 }
-func (vn *Varnode) IsPrecisHi() bool      { return vn.flags&VarnodePrecisHi != 0 }
-func (vn *Varnode) IsDirectWrite() bool   { return vn.flags&VarnodeDirectWrite != 0 }
-func (vn *Varnode) IsIndirectOnly() bool  { return vn.flags&VarnodeIndirectOnly != 0 }
+func (vn *Varnode) HasNoLocalAlias() bool  { return vn.flags&VarnodeNoLocalAlias != 0 }
+func (vn *Varnode) IsPrecisLo() bool       { return vn.flags&VarnodePrecisLo != 0 }
+func (vn *Varnode) IsPrecisHi() bool       { return vn.flags&VarnodePrecisHi != 0 }
+func (vn *Varnode) IsDirectWrite() bool    { return vn.flags&VarnodeDirectWrite != 0 }
+func (vn *Varnode) IsIndirectOnly() bool   { return vn.flags&VarnodeIndirectOnly != 0 }
 func (vn *Varnode) IsUnaffected() bool     { return vn.flags&VarnodeUnaffected != 0 }
 func (vn *Varnode) IsIncidentalCopy() bool { return vn.flags&VarnodeIncidentalCopy != 0 }
+
 // IsAutoLive: exempt from dead-code removal. C++ parity: Varnode::isAutoLive.
 func (vn *Varnode) IsAutoLive() bool {
 	return vn.flags&(VarnodeAddrForce|VarnodeAutoLiveHold) != 0
 }
-func (vn *Varnode) IsMapped() bool        { return vn.flags&VarnodeMapped != 0 }
-func (vn *Varnode) IsProtoPartial() bool  { return vn.flags&VarnodeProtoPartial != 0 }
-func (vn *Varnode) HasNoDescend() bool    { return len(vn.descend) == 0 }
+func (vn *Varnode) IsMapped() bool       { return vn.flags&VarnodeMapped != 0 }
+func (vn *Varnode) IsProtoPartial() bool { return vn.flags&VarnodeProtoPartial != 0 }
+func (vn *Varnode) HasNoDescend() bool   { return len(vn.descend) == 0 }
 
 // C++ parity: varnode.hh Varnode::isIndirectZero
 func (vn *Varnode) IsIndirectZero() bool {
@@ -388,6 +394,7 @@ func (vn *Varnode) EraseDescend(op *PcodeOp) {
 // DestroyDescend clears the entire descendant list.
 func (vn *Varnode) DestroyDescend() {
 	vn.descend = vn.descend[:0]
+	vn.markCoverDirty()
 }
 
 // LoneDescend returns the single reading op, or nil if zero or multiple readers.
@@ -417,9 +424,10 @@ func (vn *Varnode) DescendIter() []*PcodeOp {
 
 // CharacterizeOverlap returns the storage overlap relationship between vn and op2.
 // Returns:
-//   0 - no overlap (different spaces or non-overlapping byte ranges)
-//   1 - partial overlap (byte ranges overlap but are not identical)
-//   2 - identical storage (same space, same offset, same size)
+//
+//	0 - no overlap (different spaces or non-overlapping byte ranges)
+//	1 - partial overlap (byte ranges overlap but are not identical)
+//	2 - identical storage (same space, same offset, same size)
 //
 // C++ parity: varnode.cc Varnode::characterizeOverlap (lines 155-170)
 func (vn *Varnode) CharacterizeOverlap(op2 *Varnode) int {

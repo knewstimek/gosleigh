@@ -506,24 +506,20 @@ func (sl *ScopeLocal) BuildFromVarnodes(varnodes []*Varnode, fp *FuncProto) {
 	// If any instance varnode of a HighVariable has TYPE_FLOAT type,
 	// set the HighVariable type to float.
 	// C++ parity: ScopeLocal::restructureHigh (float subset)
-	for _, hv := range sl.localByVn {
-		for _, inst := range hv.Instances() {
-			dt := inst.TypeDefFacing()
-			if dt != nil {
-				if base, ok := dt.(*Base); ok && base.Metatype() == TYPE_FLOAT {
-					hv.SetType(dt)
-					break
-				}
+	seen := make(map[*HighVariable]bool)
+	for _, group := range []map[*Varnode]*HighVariable{sl.localByVn, sl.paramByVn} {
+		for _, hv := range group {
+			if seen[hv] {
+				continue
 			}
-		}
-	}
-	for _, hv := range sl.paramByVn {
-		for _, inst := range hv.Instances() {
-			dt := inst.TypeDefFacing()
-			if dt != nil {
-				if base, ok := dt.(*Base); ok && base.Metatype() == TYPE_FLOAT {
-					hv.SetType(dt)
-					break
+			seen[hv] = true
+			for _, inst := range hv.Instances() {
+				dt := inst.TypeDefFacing()
+				if dt != nil {
+					if base, ok := dt.(*Base); ok && base.Metatype() == TYPE_FLOAT {
+						hv.SetType(dt)
+						break
+					}
 				}
 			}
 		}

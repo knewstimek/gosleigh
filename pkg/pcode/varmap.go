@@ -131,15 +131,22 @@ func gatherAdditiveBase(startvn *Varnode) []aliasAddBase {
 	return addbase
 }
 
-// aliasGatherOffset sums the constant terms of the additive expression rooted
+// Shared additive subtrees can be reached from many stack references.
+// Keep the memo local to a single walk of the unchanged def-use graph.
+type aliasOffsets map[*Varnode]uint64
+
+// gather sums the constant terms of the additive expression rooted
 // at vn, walking backwards through additive ops only.
 // C++ parity: varmap.cc AliasChecker::gatherOffset (L817).
-func aliasGatherOffset(vn *Varnode) uint64 {
+func (offsets aliasOffsets) gather(vn *Varnode) uint64 {
 	if vn == nil {
 		return 0
 	}
 	if vn.IsConstant() {
 		return vn.Offset()
+	}
+	if off, ok := offsets[vn]; ok {
+		return off
 	}
 	def := vn.Def()
 	if def == nil {
@@ -148,28 +155,30 @@ func aliasGatherOffset(vn *Varnode) uint64 {
 	var retval uint64
 	switch def.Code() {
 	case CPUI_COPY:
-		retval = aliasGatherOffset(def.Input(0))
+		retval = offsets.gather(def.Input(0))
 	case CPUI_PTRSUB, CPUI_INT_ADD:
-		retval = aliasGatherOffset(def.Input(0)) + aliasGatherOffset(def.Input(1))
+		retval = offsets.gather(def.Input(0)) + offsets.gather(def.Input(1))
 	case CPUI_INT_SUB:
-		retval = aliasGatherOffset(def.Input(0)) - aliasGatherOffset(def.Input(1))
+		retval = offsets.gather(def.Input(0)) - offsets.gather(def.Input(1))
 	case CPUI_PTRADD:
 		othervn := def.Input(2)
 		idx := def.Input(1)
-		retval = aliasGatherOffset(def.Input(0))
+		retval = offsets.gather(def.Input(0))
 		if idx != nil && idx.IsConstant() && othervn != nil {
 			retval += idx.Offset() * othervn.Offset()
 		} else if othervn != nil && othervn.Offset() == 1 {
 			// A PTRADD with step 1 has to be treated exactly like ADD+MULT,
 			// because a plain MULT truncates the ADD tree.
-			retval += aliasGatherOffset(idx)
+			retval += offsets.gather(idx)
 		}
 	case CPUI_SEGMENTOP:
-		retval = aliasGatherOffset(def.Input(2))
+		retval = offsets.gather(def.Input(2))
 	default:
 		retval = 0
 	}
-	return retval & bitfieldSizeMask(vn.Size())
+	retval &= bitfieldSizeMask(vn.Size())
+	offsets[vn] = retval
+	return retval
 }
 
 // findSpacebaseInput returns the input Varnode holding the base register of the
@@ -226,8 +235,9 @@ func (sl *ScopeLocal) gatherOpen(fd *Funcdata) []openRangeHint {
 	defaultType := types.GetBase(1, TYPE_UNKNOWN, "undefined1")
 
 	var hints []openRangeHint
+	offsets := make(aliasOffsets)
 	for _, ab := range gatherAdditiveBase(spacebase) {
-		offset := aliasGatherOffset(ab.base) * wordSize // addressToByte
+		offset := offsets.gather(ab.base) * wordSize // addressToByte
 		var ct Datatype
 		if ptr, ok := ab.base.Type().(*Pointer); ok {
 			ct = ptr.Pointee()
@@ -483,8 +493,9 @@ func (a *aliasChecker) gatherInternal() {
 	if wordSize == 0 {
 		wordSize = 1
 	}
+	offsets := make(aliasOffsets)
 	for _, ab := range gatherAdditiveBase(spacebase) {
-		offset := aliasGatherOffset(ab.base) * wordSize
+		offset := offsets.gather(ab.base) * wordSize
 		if offset < a.localBoundary {
 			continue // parameter reference
 		}

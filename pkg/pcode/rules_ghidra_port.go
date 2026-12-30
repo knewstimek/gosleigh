@@ -2,7 +2,7 @@ package pcode
 
 import (
 	"math/bits"
-	"sort"
+	"slices"
 )
 
 func newKnownMismatchBatchRule(group string, name string, opcodes []OpCode, cloneFn func(string) Rule) batchRule {
@@ -32,9 +32,8 @@ type additiveEdge struct {
 // termOrderState collects and sorts the terms of an additive expression rooted
 // at a given INT_ADD PcodeOp. C++ parity: expression.hh/cc TermOrder.
 type termOrderState struct {
-	root   *PcodeOp
-	terms  []additiveEdge
-	sorter []*additiveEdge
+	root  *PcodeOp
+	terms []additiveEdge
 }
 
 // collect performs the depth-first traversal of the ADD tree, gathering every
@@ -85,12 +84,8 @@ func (t *termOrderState) collect() {
 // constants last and ignores multiplicative coefficients when comparing.
 // C++ parity: expression.cc TermOrder::sortTerms.
 func (t *termOrderState) sortTerms() {
-	t.sorter = make([]*additiveEdge, len(t.terms))
-	for i := range t.terms {
-		t.sorter[i] = &t.terms[i]
-	}
-	sort.SliceStable(t.sorter, func(a, b int) bool {
-		return vnTermOrder(t.sorter[a].vn, t.sorter[b].vn) == -1
+	slices.SortStableFunc(t.terms, func(a, b additiveEdge) int {
+		return vnTermOrder(a.vn, b.vn)
 	})
 }
 
@@ -151,10 +146,11 @@ func (r *RuleCollectTerms) apply(op *PcodeOp, data *Funcdata) int {
 		return 0
 	}
 
-	to := &termOrderState{root: op}
+	var small [4]additiveEdge
+	to := &termOrderState{root: op, terms: small[:0]}
 	to.collect()
 	to.sortTerms()
-	order := to.sorter
+	order := to.terms
 	if len(order) == 0 {
 		return 0
 	}
@@ -1494,4 +1490,3 @@ func (r *RuleExtensionPush) apply(op *PcodeOp, data *Funcdata) int {
 	pushPtrDuplicateNeed(op, data)
 	return 1
 }
-

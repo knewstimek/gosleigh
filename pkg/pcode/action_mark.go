@@ -469,7 +469,7 @@ func markImpliedPossibleAlias(vn1, vn2 *Varnode, depth int) bool {
 	return true
 }
 
-func markImpliedCheckCover(data *Funcdata, vn *Varnode) bool {
+func markImpliedCheckCover(data *Funcdata, vn *Varnode, stores map[int32][]*PcodeOp) bool {
 	if vn == nil || vn.Def() == nil {
 		return false
 	}
@@ -484,36 +484,30 @@ func markImpliedCheckCover(data *Funcdata, vn *Varnode) bool {
 		return false
 	}
 	if op.Code() == CPUI_LOAD {
-		for _, storeOp := range data.GetPcodeOpBank().AllOps() {
-			if storeOp == nil || storeOp.IsDead() || storeOp.Code() != CPUI_STORE {
-				continue
-			}
-			storeBlock := storeOp.Parent()
-			if storeBlock == nil {
-				continue
-			}
-			// C++ parity: coreaction.cc checkImpliedCover uses
-			// vn->getCover()->contain(storeop,2). Cover::contain with max==2
-			// requires INTERIOR containment (boundary()==0): a STORE sitting
-			// exactly on the LOAD's def or last-use boundary does not count as
-			// "crossing". Boundary-inclusive containment would wrongly force
-			// e.g. the *param_2 LOAD in "*param_1 = *param_2" to stay explicit.
-			cb := cov.GetCoverBlock(storeBlock.Index())
-			if !cb.Contain(storeOp) || cb.Boundary(storeOp) != 0 {
-				continue
-			}
-			if storeOp.NumInput() < 3 || op.NumInput() < 2 {
-				continue
-			}
-			if storeOp.Input(0) == nil || op.Input(0) == nil {
-				continue
-			}
-			if storeOp.Input(0).Offset() == op.Input(0).Offset() {
-				// C++ parity: isPossibleAlias(...) -> return false. If the LOAD
-				// and STORE pointers may hold the same value, the loaded value
-				// can change across the STORE, so the LOAD must stay explicit.
-				if markImpliedPossibleAlias(storeOp.Input(1), op.Input(1), 2) {
-					return false
+		for index, cb := range cov.blocks {
+			for _, storeOp := range stores[index] {
+				// C++ parity: coreaction.cc checkImpliedCover uses
+				// vn->getCover()->contain(storeop,2). Cover::contain with max==2
+				// requires INTERIOR containment (boundary()==0): a STORE sitting
+				// exactly on the LOAD's def or last-use boundary does not count as
+				// "crossing". Boundary-inclusive containment would wrongly force
+				// e.g. the *param_2 LOAD in "*param_1 = *param_2" to stay explicit.
+				if !cb.Contain(storeOp) || cb.Boundary(storeOp) != 0 {
+					continue
+				}
+				if storeOp.NumInput() < 3 || op.NumInput() < 2 {
+					continue
+				}
+				if storeOp.Input(0) == nil || op.Input(0) == nil {
+					continue
+				}
+				if storeOp.Input(0).Offset() == op.Input(0).Offset() {
+					// C++ parity: isPossibleAlias(...) -> return false. If the LOAD
+					// and STORE pointers may hold the same value, the loaded value
+					// can change across the STORE, so the LOAD must stay explicit.
+					if markImpliedPossibleAlias(storeOp.Input(1), op.Input(1), 2) {
+						return false
+					}
 				}
 			}
 		}
@@ -554,6 +548,16 @@ func markImpliedCheckCover(data *Funcdata, vn *Varnode) bool {
 
 func (a *ActionMarkImplied) Apply(data *Funcdata) int {
 	merge := NewMerge(data)
+	// This pass changes variable flags, not the set of live stores.
+	stores := make(map[int32][]*PcodeOp)
+	for _, chunk := range data.GetPcodeOpBank().sorted.chunks {
+		for _, op := range chunk {
+			if op != nil && !op.IsDead() && op.Code() == CPUI_STORE && op.Parent() != nil {
+				i := op.Parent().Index()
+				stores[i] = append(stores[i], op)
+			}
+		}
+	}
 	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
 		if vn == nil || vn.IsFree() || vn.IsExplicit() || vn.IsImplied() {
 			continue
@@ -563,7 +567,7 @@ func (a *ActionMarkImplied) Apply(data *Funcdata) int {
 			top := &stack[len(stack)-1]
 			vncur := top.vn
 			if top.idx >= len(top.desc) {
-				checkResult := markImpliedCheckCover(data, vncur)
+				checkResult := markImpliedCheckCover(data, vncur, stores)
 				if !checkResult {
 					markVarnodeExplicit(vncur)
 				} else {

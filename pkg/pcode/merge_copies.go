@@ -295,6 +295,7 @@ func (hv *HighVariable) removeInstance(vn *Varnode) {
 	for i, w := range hv.instances {
 		if w == vn {
 			hv.instances = append(hv.instances[:i], hv.instances[i+1:]...)
+			hv.globalLookup = nil
 			break
 		}
 	}

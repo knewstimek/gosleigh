@@ -71,16 +71,16 @@ type TypeRecommendation struct {
 // We use a side table to keep ScopeLocal's declared struct stable and avoid
 // invalidating existing tests that construct it via a struct literal.
 type scopeLocalExt struct {
-	entries     []*SymbolEntry                // Non-dynamic storage entries
-	dynEntries  []*SymbolEntry                // Dynamic storage entries
-	vnMap       map[*Varnode]*SymbolEntry     // Varnode -> resolved SymbolEntry
-	nameRec     []NameRecommendation          // Symbol name recommendations
-	dynRec      []DynamicRecommendation       // Dynamic name recommendations
-	typeRec     []TypeRecommendation          // Data-type recommendations
-	stackSpace  *address.Space                // Space managed by this scope
-	stackGrows  bool                          // True if stack grows toward lower offsets
-	rangeLocked bool                          // True if the mapped address range is locked
-	hostLocals  map[uint64]string             // Host name-locked stack symbols by offset
+	entries     []*SymbolEntry            // Non-dynamic storage entries
+	dynEntries  []*SymbolEntry            // Dynamic storage entries
+	vnMap       map[*Varnode]*SymbolEntry // Varnode -> resolved SymbolEntry
+	nameRec     []NameRecommendation      // Symbol name recommendations
+	dynRec      []DynamicRecommendation   // Dynamic name recommendations
+	typeRec     []TypeRecommendation      // Data-type recommendations
+	stackSpace  *address.Space            // Space managed by this scope
+	stackGrows  bool                      // True if stack grows toward lower offsets
+	rangeLocked bool                      // True if the mapped address range is locked
+	hostLocals  map[uint64]string         // Host name-locked stack symbols by offset
 	// hostLocalTypes are the host's type-locked stack symbol types by offset.
 	hostLocalTypes map[uint64]Datatype
 	// hostIsolated are the host's merge="false" stack parameters by offset.
@@ -88,6 +88,7 @@ type scopeLocalExt struct {
 	// notMapped are the [first,last] stack offset ranges removed from the
 	// scope's owned range (saved registers, call parameter areas).
 	notMapped [][2]uint64
+	ranges    *scopeRangeCache
 	// minParamOffset/maxParamOffset bound the stack parameters passed to
 	// called functions; max < min when there are none.
 	// C++ parity: ScopeLocal::minParamOffset / maxParamOffset.
@@ -661,8 +662,9 @@ func (sl *ScopeLocal) gatherAlias(fd *Funcdata) []uint64 {
 		return nil // No possible alias
 	}
 	var alias []uint64
+	offsets := make(aliasOffsets)
 	for _, ab := range gatherAdditiveBase(spacebase) {
-		alias = append(alias, aliasGatherOffset(ab.base)) // word size 1: already byte offsets
+		alias = append(alias, offsets.gather(ab.base)) // word size 1: already byte offsets
 	}
 	sort.Slice(alias, func(i, j int) bool { return alias[i] < alias[j] })
 	return alias

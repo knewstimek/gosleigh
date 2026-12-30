@@ -35,6 +35,7 @@ type HighVariable struct {
 	mergeClasses int
 	name         string
 	instances    []*Varnode
+	globalLookup *globalLookup
 	datatype     Datatype // type annotation; nil means unknown
 
 	// cover is the union of live ranges of all member Varnodes.
@@ -178,6 +179,8 @@ func (hv *HighVariable) AddInstance(vn *Varnode) {
 	hv.instances = append(hv.instances, nil)
 	copy(hv.instances[at+1:], hv.instances[at:])
 	hv.instances[at] = vn
+	hv.globalLookup = nil
+	hv.MarkCoverDirty()
 	vn.SetHigh(hv)
 }
 
@@ -457,10 +460,12 @@ func (hv *HighVariable) rebuildCover() {
 		return
 	}
 	c := &Cover{}
-	for _, vn := range hv.instances {
-		vnCover := &Cover{}
-		vnCover.Rebuild(vn)
-		c.Merge(vnCover)
+	for i, vn := range hv.instances {
+		if i == 0 {
+			c.Rebuild(vn)
+		} else {
+			c.Merge(vnGetCover(vn))
+		}
 	}
 	hv.cover = c
 }

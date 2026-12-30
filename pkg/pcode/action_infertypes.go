@@ -906,7 +906,8 @@ func inferSpacebaseDegrade(tf *TypeFactory, res *Pointer, op *PcodeOp, inslot in
 // propagateAddPointer mirrors TypeOpIntAdd::propagateAddPointer (typeop.cc
 // L1270-1315): classify how a pointer at input slot propagates through an
 // add-like op, returning the constant offset and a command code:
-//   0 add-zero, 1 add-const, 2 no-propagate, 3 untransformed.
+//
+//	0 add-zero, 1 add-const, 2 no-propagate, 3 untransformed.
 func propagateAddPointer(op *PcodeOp, slot int, sz int32) (int64, int) {
 	switch op.Code() {
 	case CPUI_PTRADD:
@@ -1108,9 +1109,15 @@ func inferPropagateRef(data *Funcdata, tf *TypeFactory, vn *Varnode, addr addres
 	lastoff := uint64(0)
 	lastsize := ct.Size()
 	lastct := ct
-	for _, curvn := range data.GetVarnodeBank().BySpace(addr.Space) {
-		if curvn.Offset() < off || (!wrapped && curvn.Offset() >= endOff) {
-			continue // beginLoc(addr) .. endLoc(addr + size)
+	bank := data.GetVarnodeBank()
+	so := spaceOrder(addr.Space)
+	for p := bank.lowerLoc(addr.Space, off, 0); ; p = bank.locTree.next(p) {
+		curvn := bank.locTree.at(p)
+		if curvn == nil || spaceOrder(curvn.Space()) != so || (!wrapped && curvn.Offset() >= endOff) {
+			break
+		}
+		if curvn.Space() != addr.Space {
+			continue
 		}
 		if curvn.IsAnnotation() || (!curvn.IsWritten() && curvn.HasNoDescend()) || curvn.IsTypeLock() {
 			continue

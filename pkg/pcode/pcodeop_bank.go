@@ -139,14 +139,21 @@ func (b *PcodeOpBank) searchSeq(seq SeqNum) vnPos {
 // strict), or nil. C++ parity: optree.lower_bound / upper_bound.
 func (b *PcodeOpBank) NextAfter(seq SeqNum, strict bool) *PcodeOp {
 	p := b.searchSeq(seq)
-	for strict {
+	if strict {
+		p = b.afterEqual(p, seq)
+	}
+	return b.sorted.at(p)
+}
+
+func (b *PcodeOpBank) afterEqual(p vnPos, seq SeqNum) vnPos {
+	for {
 		op := b.sorted.at(p)
 		if op == nil || !SeqNumEqual(op.seq, seq) {
 			break
 		}
 		p = b.sorted.next(p) // ops can share a SeqNum (CreateWithSeq); skip them all
 	}
-	return b.sorted.at(p)
+	return p
 }
 
 // ChangeOpcode sets op's opcode and moves it to the end of its opcode

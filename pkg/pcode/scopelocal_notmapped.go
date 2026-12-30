@@ -38,6 +38,7 @@ func (sl *ScopeLocal) MarkNotMapped(spc *address.Space, first uint64, sz int32, 
 		sl.RemoveSymbol(sym)
 	}
 	ext.notMapped = append(ext.notMapped, [2]uint64{first, last})
+	ext.ranges = nil
 }
 
 // isNotMapped reports whether [off, off+size) touches a range removed by

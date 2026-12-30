@@ -512,7 +512,6 @@ func highProtoPartial(h *HighVariable) bool {
 // performs no Cover tests. Returns true when merging is allowed.
 //
 // C++ parity: merge.cc Merge::mergeTestAdjacent (lines 175-211).
-//
 func mergeTestAdjacent(hOut, hIn *HighVariable) bool {
 	if !mergeTestRequired(hOut, hIn) {
 		return false
@@ -718,24 +717,13 @@ func mergeHighVariables(dst, src *HighVariable, cache *HighIntersectTest) {
 	}()
 	// Stable merge in address order: HighVariable::mergeInternal
 	// std::merge(..., compareJustLoc), so instance 0 is the lowest address.
-	merged := make([]*Varnode, 0, len(dst.instances)+len(src.instances))
-	i, j := 0, 0
-	for i < len(dst.instances) && j < len(src.instances) {
-		if src.instances[j].Addr().Less(dst.instances[i].Addr()) {
-			merged = append(merged, src.instances[j])
-			j++
-		} else {
-			merged = append(merged, dst.instances[i])
-			i++
-		}
-	}
-	merged = append(merged, dst.instances[i:]...)
-	merged = append(merged, src.instances[j:]...)
+	merged := mergeInstances(dst.instances, src.instances)
 	for _, vn := range src.instances {
 		vn.SetHigh(dst)
 	}
 	dst.instances = merged
 	src.instances = nil
+	dst.globalLookup, src.globalLookup = nil, nil
 	// Merge covers if available; otherwise mark dst cover as stale.
 	if dst.cover != nil && src.cover != nil {
 		dst.cover.Merge(src.cover)
@@ -751,12 +739,32 @@ func mergeHighVariables(dst, src *HighVariable, cache *HighIntersectTest) {
 	}
 }
 
+func mergeInstances(a, b []*Varnode) []*Varnode {
+	if len(a) == 0 || len(b) == 0 || !b[0].Addr().Less(a[len(a)-1].Addr()) {
+		return append(a, b...)
+	}
+	out := make([]*Varnode, 0, len(a)+len(b))
+	for len(a) > 0 && len(b) > 0 {
+		if b[0].Addr().Less(a[0].Addr()) {
+			out = append(out, b[0])
+			b = b[1:]
+		} else {
+			out = append(out, a[0])
+			a = a[1:]
+		}
+	}
+	out = append(out, a...)
+	return append(out, b...)
+}
+
 // mergeTest checks whether high can be added to an ongoing merge group (testlist)
 // without introducing a Cover intersection.
 // Returns true when the addition is safe.
 // C++ parity: Merge::mergeTest
 func (m *Merge) mergeTest(high *HighVariable, testlist []*HighVariable) bool {
-	m.testCache.UpdateHigh(high)
+	if high != nil && high.cover == nil {
+		m.testCache.UpdateHigh(high)
+	}
 	for _, other := range testlist {
 		if m.testCache.Intersection(high, other) {
 			return false
@@ -1097,7 +1105,6 @@ func (m *Merge) MergeAdjacent() {
 	m.mergeAdjacentCopies()
 }
 
-
 // markInternalCopies marks COPY ops that copy within the same HighVariable as NonPrinting.
 // C++ parity: merge.cc Merge::markInternalCopies (lines 1444-1542)
 func (m *Merge) markInternalCopies() {
@@ -1269,7 +1276,7 @@ func (m *Merge) mergeOpcode(opc OpCode) {
 	if bg := m.fd.GetBasicBlocks(); bg != nil {
 		for i := 0; i < bg.GetSize(); i++ {
 			if bb, ok := bg.GetBlock(i).Concrete().(*BlockBasic); ok {
-				ops = append(ops, bb.Ops()...)
+				ops = append(ops, bb.opSlice()...)
 			}
 		}
 	}
@@ -1431,7 +1438,7 @@ func (m *Merge) mergeAdjacentCopies() {
 				continue
 			}
 			highIn := invn.High()
-			if !mergeTestAdjacent(highOut, highIn) {
+			if highOut == highIn || !mergeTestAdjacent(highOut, highIn) {
 				continue
 			}
 			if m.testCache.Intersection(highIn, highOut) {

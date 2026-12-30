@@ -1,7 +1,6 @@
 package pcode
 
 import (
-
 	"github.com/knewstimek/gosleigh/pkg/address"
 )
 
@@ -276,7 +275,7 @@ func (vb *VarnodeBank) SetInput(vn *Varnode) {
 // Sets VarnodeInsert -- C++ xref sets Varnode::insert for all non-free varnodes.
 func (vb *VarnodeBank) SetDef(vn *Varnode, op *PcodeOp) {
 	vb.removeLoc(vn)
-	vn.def = op
+	vn.SetDef(op)
 	vn.flags |= VarnodeWritten | VarnodeInsert
 	vb.insertLoc(vn)
 }
@@ -286,7 +285,7 @@ func (vb *VarnodeBank) SetDef(vn *Varnode, op *PcodeOp) {
 func (vb *VarnodeBank) MakeFree(vn *Varnode) {
 	vb.removeLoc(vn)
 	vn.flags &^= (VarnodeInput | VarnodeWritten | VarnodeInsert | VarnodeIndirectCreation)
-	vn.def = nil
+	vn.SetDef(nil)
 	vb.insertLoc(vn)
 }
 

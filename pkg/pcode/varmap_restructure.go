@@ -15,6 +15,7 @@
 package pcode
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/knewstimek/gosleigh/pkg/address"
@@ -537,32 +538,36 @@ func (ms *mapState) reconcileDatatypes() {
 	ms.hints = newList
 }
 
+type scopeRangeCache struct {
+	width                         uint8
+	locals, params, scope, mapped [][2]uint64
+}
+
+// The model can change in place. MarkNotMapped invalidates the window.
+func (sl *ScopeLocal) rangeCache() *scopeRangeCache {
+	pm := sl.model
+	if pm == nil || pm.StackSpace == nil {
+		return nil
+	}
+	ext := sl.ext()
+	c := ext.ranges
+	if c == nil || c.width != pm.StackSpace.AddrSize || !slices.Equal(c.locals, pm.LocalRanges) || !slices.Equal(c.params, pm.StackParamRanges) {
+		c = &scopeRangeCache{width: pm.StackSpace.AddrSize, locals: slices.Clone(pm.LocalRanges), params: slices.Clone(pm.StackParamRanges)}
+		c.scope = subtractRanges(pm.StackRanges(), ext.notMapped)
+		sort.Slice(c.scope, func(i, j int) bool { return c.scope[i][0] < c.scope[j][0] })
+		c.mapped = subtractRanges(c.scope, pm.ParamRanges())
+		ext.ranges = c
+	}
+	return c
+}
+
 // scopeRanges is the scope's mapped stack ranges, sorted, with the
 // MarkNotMapped holes cut out. C++ parity: ScopeLocal's range tree.
 func (sl *ScopeLocal) scopeRanges() [][2]uint64 {
-	var out [][2]uint64
-	for _, r := range sl.model.StackRanges() {
-		pieces := [][2]uint64{r}
-		for _, hole := range sl.ext().notMapped {
-			var next [][2]uint64
-			for _, p := range pieces {
-				if hole[1] < p[0] || hole[0] > p[1] {
-					next = append(next, p)
-					continue
-				}
-				if hole[0] > p[0] {
-					next = append(next, [2]uint64{p[0], hole[0] - 1})
-				}
-				if hole[1] < p[1] {
-					next = append(next, [2]uint64{hole[1] + 1, p[1]})
-				}
-			}
-			pieces = next
-		}
-		out = append(out, pieces...)
+	if c := sl.rangeCache(); c != nil {
+		return c.scope
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
-	return out
+	return nil
 }
 
 // inParamRange: [st, st+sz) touches the parameter range, which MapState
@@ -572,8 +577,14 @@ func (sl *ScopeLocal) scopeRanges() [][2]uint64 {
 // storage MapState sweeps, whose last range bounds a final open hint.
 // C++ parity: MapState::MapState (range.removeRange for each param range).
 func (sl *ScopeLocal) mapRanges() [][2]uint64 {
-	pieces := sl.scopeRanges()
-	for _, hole := range sl.model.ParamRanges() {
+	if c := sl.rangeCache(); c != nil {
+		return c.mapped
+	}
+	return nil
+}
+
+func subtractRanges(pieces, holes [][2]uint64) [][2]uint64 {
+	for _, hole := range holes {
 		var next [][2]uint64
 		for _, p := range pieces {
 			if hole[1] < p[0] || hole[0] > p[1] {

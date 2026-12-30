@@ -38,7 +38,15 @@ import (
 type GlobalScope struct {
 	entries []*SymbolEntry
 	// vnMap links mapped global Varnodes to their entry (Varnode::mapentry).
-	vnMap map[*Varnode]*SymbolEntry
+	vnMap    map[*Varnode]*SymbolEntry
+	revision uint64
+}
+
+// Instance membership changes clear this lookup. Attach also invalidates misses.
+type globalLookup struct {
+	scope    *GlobalScope
+	revision uint64
+	entry    *SymbolEntry
 }
 
 // Attach links vn to entry. C++ parity: Varnode::setSymbolEntry.
@@ -47,6 +55,7 @@ func (g *GlobalScope) Attach(vn *Varnode, entry *SymbolEntry) {
 		g.vnMap = make(map[*Varnode]*SymbolEntry)
 	}
 	g.vnMap[vn] = entry
+	g.revision++
 }
 
 // EntryFor returns the entry vn is linked to, or nil.
@@ -292,12 +301,21 @@ func (fd *Funcdata) globalEntryOf(vn *Varnode) *SymbolEntry {
 	if !vn.IsPersist() {
 		// A temporary merged into a global's variable (a mergeIndirect COPY)
 		// is that global. C++ parity: HighVariable::getSymbol.
-		if hv := vn.High(); hv != nil {
+		if hv := vn.High(); hv != nil && len(gs.vnMap) != 0 {
+			if hit := hv.globalLookup; hit != nil && hit.scope == gs && hit.revision == gs.revision {
+				return hit.entry
+			}
+			var entry *SymbolEntry
 			for _, w := range hv.Instances() {
 				if e := gs.EntryFor(w); e != nil {
-					return e
+					entry = e
+					break
 				}
 			}
+			if hv.NumInstances() > 1 {
+				hv.globalLookup = &globalLookup{gs, gs.revision, entry}
+			}
+			return entry
 		}
 		return nil
 	}

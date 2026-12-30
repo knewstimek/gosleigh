@@ -23,9 +23,9 @@ import "sort"
 // C++ uses (uintm)0 for block-begin, ~(uintm)0 for block-end, (uintm)2 for input.
 // We encode these as uint64 constants instead.
 const (
-	coverIndexBegin uint64 = 0              // block-start sentinel  (C++: ptr==0)
-	coverIndexEnd   uint64 = ^uint64(0)     // block-end sentinel    (C++: ptr==1)
-	coverIndexInput uint64 = 0              // function-input mark   (C++: ptr==2, same index as begin)
+	coverIndexBegin uint64 = 0          // block-start sentinel  (C++: ptr==0)
+	coverIndexEnd   uint64 = ^uint64(0) // block-end sentinel    (C++: ptr==1)
+	coverIndexInput uint64 = 0          // function-input mark   (C++: ptr==2, same index as begin)
 )
 
 // getOpUIndex returns the comparison index of a PcodeOp for cover intersection.
@@ -590,7 +590,7 @@ func (c *Cover) Rebuild(vn *Varnode) {
 	c.AddDefPoint(vn)
 	path := []*Varnode{vn}
 	for pos := 0; pos < len(path); pos++ {
-		for _, op := range path[pos].DescendIter() {
+		for _, op := range path[pos].descend {
 			c.AddRefPoint(op, vn)
 			if out := op.Output(); out != nil && out.IsImplied() {
 				path = append(path, out)
@@ -601,10 +601,11 @@ func (c *Cover) Rebuild(vn *Varnode) {
 
 // ContainVarnodeDef checks whether the defining point of vn falls within this Cover.
 // Returns:
-//   0 - the definition point is not in this Cover
-//   1 - the definition point is strictly inside (not on boundary)
-//   2 - the definition point is on the start boundary (same op as the start)
-//   3 - the definition point is on the tail/stop boundary
+//
+//	0 - the definition point is not in this Cover
+//	1 - the definition point is strictly inside (not on boundary)
+//	2 - the definition point is on the start boundary (same op as the start)
+//	3 - the definition point is on the tail/stop boundary
 //
 // C++ parity: cover.cc Cover::containVarnodeDef (lines 441-462)
 func (c *Cover) ContainVarnodeDef(vn *Varnode) int {

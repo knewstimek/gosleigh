@@ -22,6 +22,7 @@ type BlockBasic struct {
 	// rebuilt only when read after a change (opsValid false); it also
 	// numbers each op's blockPos.
 	head, tail *PcodeOp
+	opCount    int
 	ops        []*PcodeOp
 	opsValid   bool
 	// srcDelegate, when non-nil, redirects all op reads/writes to this source
@@ -55,6 +56,7 @@ func (bb *BlockBasic) link(op, prev, next *PcodeOp) {
 		op.inBlock.unlink(op)
 	}
 	op.inBlock, op.blockPrev, op.blockNext = bb, prev, next
+	bb.opCount++
 	if prev != nil {
 		prev.blockNext = op
 	} else {
@@ -81,6 +83,7 @@ func (bb *BlockBasic) unlink(op *PcodeOp) {
 		bb.tail = op.blockPrev
 	}
 	op.inBlock, op.blockPrev, op.blockNext = nil, nil, nil
+	bb.opCount--
 	bb.opsValid = false
 }
 
@@ -209,7 +212,7 @@ func (bb *BlockBasic) opSlice() []*PcodeOp {
 	}
 	if !bb.opsValid {
 		// A fresh slice: one a caller still iterates stays as it was.
-		bb.ops = make([]*PcodeOp, 0, len(bb.ops)+1)
+		bb.ops = make([]*PcodeOp, 0, bb.opCount)
 		for op := bb.head; op != nil; op = op.blockNext {
 			op.blockPos = len(bb.ops)
 			bb.ops = append(bb.ops, op)
@@ -300,7 +303,6 @@ func (bb *BlockBasic) LastOp() *PcodeOp {
 	return bb.tail
 }
 
-// EmptyOp returns true if there are no ops.
 // entryAddr is the address of the block's original entry instruction: the
 // start of its cover when that is a single range, else the start of the
 // range holding the first op. C++ parity: BlockBasic::getEntryAddr.
@@ -346,7 +348,8 @@ func (bb *BlockBasic) startAddr() address.Address {
 	return address.Address{}
 }
 
-func (bb *BlockBasic) EmptyOp() bool { return len(bb.opSlice()) == 0 }
+// EmptyOp returns true if there are no ops.
+func (bb *BlockBasic) EmptyOp() bool { return bb.FirstOp() == nil }
 
 // NoInterveningStatement reports whether this block creates no value usable
 // outside the block. Computing a value for a BRANCHIND/CBRANCH and copying
@@ -393,7 +396,12 @@ func (bb *BlockBasic) NoInterveningStatement() bool {
 }
 
 // NumOps returns the number of ops.
-func (bb *BlockBasic) NumOps() int { return len(bb.opSlice()) }
+func (bb *BlockBasic) NumOps() int {
+	if bb.srcDelegate != nil {
+		return bb.srcDelegate.NumOps()
+	}
+	return bb.opCount
+}
 
 // Ops returns a copy of the ops slice.
 func (bb *BlockBasic) Ops() []*PcodeOp {

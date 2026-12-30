@@ -640,7 +640,7 @@ type ActionPool struct {
 	ActionBase
 	allRules   []Rule
 	perOp      [][]Rule
-	opState    []*PcodeOp
+	currentPos vnPos
 	currentOp  *PcodeOp
 	currentSeq SeqNum
 	ruleIndex  int
@@ -703,7 +703,7 @@ func (p *ActionPool) Clone(groups ActionGroupList) Action {
 
 // Reset prepares the pool and every rule for a new function.
 func (p *ActionPool) Reset(data *Funcdata) {
-	p.opState = nil
+	p.currentPos = vnPos{}
 	p.currentOp = nil
 	p.currentSeq = SeqNum{}
 	p.ruleIndex = 0
@@ -725,11 +725,24 @@ func (p *ActionPool) ResetStats() {
 // current SeqNum, picking up ops created behind the cursor as C++'s optree
 // iterator does. C++ parity: ActionPool::processOp op_state iteration.
 func (p *ActionPool) syncCurrentOp(data *Funcdata, includeCurrent bool) {
-	p.currentOp = data.GetPcodeOpBank().NextAfter(p.currentSeq, !includeCurrent)
+	bank := data.GetPcodeOpBank()
+	pos := p.currentPos
+	// Rules can split chunks, remove the current op or insert equal keys.
+	// Reuse the cursor only while it still points at this exact op.
+	chunks := bank.sorted.chunks
+	if includeCurrent || pos.ci >= len(chunks) || pos.i >= len(chunks[pos.ci]) || chunks[pos.ci][pos.i] != p.currentOp {
+		pos = bank.searchSeq(p.currentSeq)
+	}
+	if !includeCurrent {
+		pos = bank.afterEqual(pos, p.currentSeq)
+	}
+	p.currentPos = pos
+	p.currentOp = bank.sorted.at(pos)
 }
 
 func (p *ActionPool) beginTraversal(data *Funcdata) {
 	ops := &data.GetPcodeOpBank().sorted
+	p.currentPos = vnPos{}
 	if ops.Len() == 0 {
 		p.currentOp = nil
 		p.currentSeq = SeqNum{}
