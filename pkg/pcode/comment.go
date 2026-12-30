@@ -127,6 +127,19 @@ func (fd *Funcdata) warningHeader(txt string) {
 // WarningHeader is the exported warningHeader (bridge flow events).
 func (fd *Funcdata) WarningHeader(txt string) { fd.warningHeader(txt) }
 
+// AnalysisWarnings returns the warnings recorded so far without rendering C.
+func (fd *Funcdata) AnalysisWarnings() []string {
+	var out []string
+	if fd.commentDB != nil {
+		for _, c := range fd.commentDB.comments {
+			if c.Type&(CommentWarning|CommentWarningHeader) != 0 {
+				out = append(out, c.Text)
+			}
+		}
+	}
+	return out
+}
+
 // headerComments returns the texts printed above the function, in database
 // order. C++ parity: CommentSorter::setupHeader(header_basic) +
 // PrintC::emitCommentFuncHeader.

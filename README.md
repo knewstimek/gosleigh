@@ -75,9 +75,21 @@ int FUN_140001000(int param_1, int param_2) {
   the real-binary measurement below shows no regression, so a host needs no change when they do.
   Every difference is listed in [DIFFERENCES.md](DIFFERENCES.md).
 
-`Decompile` runs in the calling goroutine and cannot be cancelled, and the engine can grow without
+`Decompile` and `Inspect` run in the calling goroutine and cannot be cancelled. The engine can grow without
 bound on some real functions. A long-lived host should run it in a separate process with a time
 and memory limit.
+
+## Function inspection
+
+Use `prog.Inspect(fn, decomp.Query{View: "summary"})` for static instruction, control-flow,
+call, load and store counts. Use `cfg` for basic blocks and successor IDs, `pcode` for
+translated operations or `dataflow` for initial SSA values. These views do not print C.
+
+For example, `decomp.Query{View: "dataflow", Opcode: "LOAD", Limit: 32}` selects loads.
+Pass a nonzero `Inspection.Next` as the next query's `Offset`. The default limit is 512 rows.
+Match an output to inputs with the same `#` ID within a function. Widths are in bytes.
+A trailing `?` marks unresolved storage. Counts include implicit operations such as stack
+accesses. The results do not establish runtime reachability.
 
 ## Accuracy
 

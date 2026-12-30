@@ -256,6 +256,10 @@ func (b *progress) preview() *BuildPreview {
 
 // Decompile decompiles fn. Use errors.As to inspect a *Failure.
 func (p *Program) Decompile(fn Function) (res *Result, err error) {
+	return p.run(fn, nil)
+}
+
+func (p *Program) run(fn Function, inspect func(*sla.Engine, *bridge.Result)) (res *Result, err error) {
 	state := progress{stage: "setup"}
 	defer func() {
 		if r := recover(); r != nil {
@@ -317,6 +321,11 @@ func (p *Program) Decompile(fn Function) (res *Result, err error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("decomp: %w", err)
+	}
+	if inspect != nil {
+		state.enter("analysis", built)
+		inspect(engine, built)
+		return nil, nil
 	}
 	c, err := bridge.Decompile(engine, built, bridge.DecompileConfig{
 		GhidraFormat: fn.GhidraFormat,
