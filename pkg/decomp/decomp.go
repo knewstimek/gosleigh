@@ -136,6 +136,8 @@ func (p *Program) builder(entry uint64) *loader.EngineBuilder {
 // Function describes one function to decompile and what the host knows
 // about it.
 type Function struct {
+	// OnStage receives detached progress before each phase.
+	OnStage func(stage string, partial *BuildPreview)
 	// Entry is the function's entry offset in CodeSpace.
 	Entry uint64
 	// Name is the function's name; empty uses the host's name for Entry, then
@@ -211,6 +213,7 @@ func (f *Failure) Error() string { return f.Err.Error() }
 func (f *Failure) Unwrap() error { return f.Err }
 
 type BuildPreview struct {
+	Incomplete   bool     `json:"incomplete,omitempty"`
 	Instructions int      `json:"instructions"`
 	Blocks       int      `json:"blocks"`
 	Pcode        []string `json:"pcode_sample,omitempty"`
@@ -219,6 +222,7 @@ type BuildPreview struct {
 
 // Analysis mutates the graph, but the raw translations are read-only.
 type progress struct {
+	notify       func(string, *BuildPreview)
 	stage        string
 	blocks       int
 	instructions []sla.InstructionTranslation
@@ -230,6 +234,9 @@ func (b *progress) enter(stage string, built *bridge.Result) {
 	if stage == "analysis" {
 		b.blocks = built.Graph.GetSize()
 		b.instructions, b.warnings = built.Instructions, built.Warnings
+	}
+	if b.notify != nil {
+		b.notify(stage, b.preview())
 	}
 }
 
@@ -260,14 +267,23 @@ func (p *Program) Decompile(fn Function) (res *Result, err error) {
 }
 
 func (p *Program) run(fn Function, inspect func(*sla.Engine, *bridge.Result)) (res *Result, err error) {
-	state := progress{stage: "setup"}
+	state := progress{stage: "setup", notify: fn.OnStage}
 	defer func() {
 		if r := recover(); r != nil {
 			res = nil
 			err = fmt.Errorf("%w at 0x%x: %v\n%s", ErrPanic, fn.Entry, r, debug.Stack())
 		}
 		if err != nil {
-			err = &Failure{Stage: state.stage, Err: err, Partial: state.preview()}
+			var limit *bridge.FlowLimitError
+			if errors.As(err, &limit) && state.instructions == nil {
+				state.instructions = limit.Sample
+			}
+			partial := state.preview()
+			if limit != nil && partial != nil && state.stage == "build" {
+				partial.Instructions = limit.Count
+				partial.Incomplete = true
+			}
+			err = &Failure{Stage: state.stage, Err: err, Partial: partial}
 		}
 	}()
 
@@ -296,7 +312,7 @@ func (p *Program) run(fn Function, inspect func(*sla.Engine, *bridge.Result)) (r
 		maxInstr = DefaultMaxInstructions
 	}
 
-	state.stage = "build"
+	state.enter("build", nil)
 	built, err := bridge.Build(engine, bridge.BuildConfig{
 		Name:            name,
 		SymbolName:      display,

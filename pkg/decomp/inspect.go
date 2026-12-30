@@ -32,6 +32,7 @@ type Inspection struct {
 
 // Summary counts static sites. DirectTargets lists up to 16 distinct callees.
 type Summary struct {
+	UnresolvedJumps                                                                     int
 	Instructions, Blocks, Edges, Branches, Calls, IndirectCalls, Loads, Stores, Returns int
 	DirectTargets                                                                       []uint64
 }
@@ -55,18 +56,40 @@ type Operation struct {
 
 // Inspect returns summary, cfg, pcode or initial SSA dataflow without printing C.
 func (p *Program) Inspect(fn Function, q Query) (*Inspection, error) {
+	if err := q.Validate(); err != nil {
+		return nil, err
+	}
+	if q.InitialFlow() {
+		session, err := p.PrepareFlow(fn)
+		if err != nil {
+			return nil, err
+		}
+		return session.Inspect(q)
+	}
+	out := new(Inspection)
+	_, err := p.run(fn, func(engine *sla.Engine, b *bridge.Result) {
+		out.collect(engine, b, q)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Validate normalizes the view, opcode and window before a query runs.
+func (q *Query) Validate() error {
 	q.View = strings.ToLower(strings.TrimSpace(q.View))
 	q.Opcode = strings.ToUpper(strings.TrimSpace(q.Opcode))
 	if err := q.ValidateFlow(); err != nil {
-		return nil, err
+		return err
 	}
 	if q.View == "summary" && q.Offset != 0 {
-		return nil, fmt.Errorf("summary has a single row")
+		return fmt.Errorf("summary has a single row")
 	}
 	switch q.View {
 	case "summary", "cfg":
 		if q.Opcode != "" {
-			return nil, fmt.Errorf("opcode requires pcode or dataflow")
+			return fmt.Errorf("opcode requires pcode or dataflow")
 		}
 	case "pcode", "dataflow":
 		if q.Opcode != "" {
@@ -78,26 +101,19 @@ func (p *Program) Inspect(fn Function, q Query) (*Inspection, error) {
 				}
 			}
 			if !found {
-				return nil, fmt.Errorf("unknown p-code opcode %q", q.Opcode)
+				return fmt.Errorf("unknown p-code opcode %q", q.Opcode)
 			}
 		}
 	default:
-		return nil, fmt.Errorf("view must be summary, cfg, pcode or dataflow")
+		return fmt.Errorf("view must be summary, cfg, pcode or dataflow")
 	}
 	if q.Offset < 0 || q.Limit < 0 {
-		return nil, fmt.Errorf("negative inspection window")
+		return fmt.Errorf("negative inspection window")
 	}
 	if q.Limit == 0 {
 		q.Limit = 512
 	}
-	out := new(Inspection)
-	_, err := p.run(fn, func(engine *sla.Engine, b *bridge.Result) {
-		out.collect(engine, b, q)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return nil
 }
 
 func (out *Inspection) take(q Query) bool {
@@ -123,7 +139,7 @@ func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 		regs = engine.RegisterNamesByLocation()
 	}
 	if q.View == "dataflow" {
-		out.collectFlow(fd, regs, q)
+		out.collectFlow(fd, regs, q, nil)
 		out.Warnings = append(out.Warnings, fd.AnalysisWarnings()...)
 		return
 	}
@@ -148,6 +164,7 @@ func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 		return
 	}
 	seen := map[uint64]bool{}
+	jumps := unresolvedJumps(fd)
 	for i := 0; i < g.GetSize(); i++ {
 		bl := g.GetBlock(i)
 		bb := bl.Concrete().(*pcode.BlockBasic)
@@ -186,6 +203,10 @@ func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 						}
 					}
 				case pcode.CPUI_CALLIND:
+					if jumps[op.Addr().Offset] {
+						out.Summary.UnresolvedJumps++
+						continue
+					}
 					out.Summary.Calls++
 					out.Summary.IndirectCalls++
 				case pcode.CPUI_LOAD:
@@ -193,7 +214,9 @@ func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 				case pcode.CPUI_STORE:
 					out.Summary.Stores++
 				case pcode.CPUI_RETURN:
-					out.Summary.Returns++
+					if op.HaltType() == 0 && !jumps[op.Addr().Offset] {
+						out.Summary.Returns++
+					}
 				}
 				continue
 			}

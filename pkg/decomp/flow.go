@@ -27,6 +27,7 @@ type Bounds struct {
 
 // Link describes a recovered call or return. Missing values are unknown.
 type Link struct {
+	NoReturn           bool
 	Target             *uint64
 	Name               string
 	Arguments, Returns []string
@@ -69,14 +70,7 @@ func hasID(v *pcode.Varnode) bool {
 	return v != nil && !v.IsConstant() && !v.IsAnnotation() && !v.IsFree()
 }
 
-func selectOps(fd *pcode.Funcdata, s flowSelector) (map[*pcode.PcodeOp]bool, []*pcode.Varnode) {
-	var root *pcode.Varnode
-	for _, v := range fd.GetVarnodeBank().AllVarnodes() {
-		if hasID(v) && v.CreateIndex() == s.id {
-			root = v
-			break
-		}
-	}
+func selectOps(root *pcode.Varnode, s flowSelector) (map[*pcode.PcodeOp]bool, []*pcode.Varnode) {
 	ops := make(map[*pcode.PcodeOp]bool)
 	if root == nil {
 		return ops, nil
@@ -116,12 +110,25 @@ func selectOps(fd *pcode.Funcdata, s flowSelector) (map[*pcode.PcodeOp]bool, []*
 	return ops, inputs
 }
 
-func (out *Inspection) collectFlow(fd *pcode.Funcdata, regs map[string]string, q Query) {
+// An unresolved jump becomes a call and return at the same instruction.
+func unresolvedJumps(fd *pcode.Funcdata) map[uint64]bool {
+	jumps := make(map[uint64]bool)
+	for i := 0; i < fd.NumCalls(); i++ {
+		if fc := fd.GetCallSpecs(i); fc != nil && fc.IsBadJumpTable() && fc.GetOp() != nil {
+			jumps[fc.GetOp().Addr().Offset] = true
+		}
+	}
+	return jumps
+}
+
+func (out *Inspection) collectFlow(fd *pcode.Funcdata, regs map[string]string, q Query, session *FlowSession) {
 	s, _ := parseFlow(q.Flow)
 	var selected map[*pcode.PcodeOp]bool
 	var inputs []*pcode.Varnode
 	var calls map[*pcode.PcodeOp]*pcode.FuncCallSpecs
+	var jumps map[uint64]bool
 	if s.kind == "links" {
+		jumps = unresolvedJumps(fd)
 		db := pcode.NewActionDatabase()
 		db.BuildUniversalAction(nil)
 		db.BuildDefaultGroups()
@@ -134,12 +141,8 @@ func (out *Inspection) collectFlow(fd *pcode.Funcdata, regs map[string]string, q
 				calls[fc.GetOp()] = fc
 			}
 		}
-	} else {
-		fd.OpHeritage()
-		fd.CalcInspectionMasks()
-		if s.kind != "" {
-			selected, inputs = selectOps(fd, s)
-		}
+	} else if s.kind != "" {
+		selected, inputs = selectOps(session.lookup(s.id), s)
 	}
 	for _, v := range inputs {
 		if q.Opcode != "" && q.Opcode != "INPUT" || !out.take(q) {
@@ -154,8 +157,15 @@ func (out *Inspection) collectFlow(fd *pcode.Funcdata, regs map[string]string, q
 			if op.IsDead() || selected != nil && !selected[op] {
 				continue
 			}
-			if s.kind == "links" && op.Code() != pcode.CPUI_CALL && op.Code() != pcode.CPUI_CALLIND && op.Code() != pcode.CPUI_RETURN {
-				continue
+			if s.kind == "links" {
+				if jumps[op.Addr().Offset] || op.HaltType() != 0 {
+					continue
+				}
+				switch op.Code() {
+				case pcode.CPUI_CALL, pcode.CPUI_CALLIND, pcode.CPUI_RETURN:
+				default:
+					continue
+				}
 			}
 			code := op.Code().String()
 			if q.Opcode != "" && q.Opcode != code || !out.take(q) {
@@ -199,6 +209,11 @@ func (out *Inspection) collectFlow(fd *pcode.Funcdata, regs map[string]string, q
 				if row.Output != "" {
 					l.Returns = []string{row.Output}
 				}
+				if fc := calls[op]; fc != nil && fc.IsNoReturn() {
+					l.NoReturn = true
+					l.Returns = nil
+					row.Output = ""
+				}
 			}
 			out.Operations = append(out.Operations, row)
 		}
@@ -219,6 +234,22 @@ func estimate(v *pcode.Varnode, focus bool) *Bounds {
 	}
 	if op := v.Def(); op != nil && op.NumInput() == 2 {
 		a, b := op.Input(0), op.Input(1)
+		if a != nil && b != nil && a.Size() == v.Size() && (op.Code() == pcode.CPUI_INT_LEFT || op.Code() == pcode.CPUI_INT_RIGHT) {
+			k, ok := b.Def().ConstantOutput()
+			if b.IsConstant() {
+				k, ok = b.Offset(), true
+			}
+			if ok {
+				possible := a.NZMask() & mask
+				if op.Code() == pcode.CPUI_INT_LEFT {
+					possible = (possible << k) & mask
+				} else {
+					possible >>= k
+				}
+				r.NZMask &= possible
+				r.Max, r.KnownZero, r.Source = r.NZMask, mask&^r.NZMask, "shift"
+			}
+		}
 		if a != nil && a.IsConstant() {
 			a, b = b, a
 		}

@@ -106,7 +106,7 @@ func TestDecompileTooManyInstructions(t *testing.T) {
 		t.Fatalf("err = %v, want ErrTooManyInstructions", err)
 	}
 	var failure *decomp.Failure
-	if !errors.As(err, &failure) || failure.Stage != "build" || failure.Partial != nil {
+	if !errors.As(err, &failure) || failure.Stage != "build" || failure.Partial == nil || !failure.Partial.Incomplete || failure.Partial.Instructions != 5 || len(failure.Partial.Pcode) == 0 {
 		t.Fatalf("unexpected build failure: %#v", failure)
 	}
 }

@@ -70,6 +70,16 @@ func markNoReturnHalts(fd *pcode.Funcdata) {
 // while BuildConfig.ErrorTooManyInstructions is set.
 var ErrTooManyInstructions = errors.New("Flow exceeded maximum allowable instructions")
 
+// FlowLimitError retains only the first few translations of an unfinished build.
+type FlowLimitError struct {
+	Count   int
+	Sample  []sla.InstructionTranslation
+	message string
+}
+
+func (e *FlowLimitError) Error() string { return e.message }
+func (e *FlowLimitError) Unwrap() error { return ErrTooManyInstructions }
+
 // tooManyInstructionsError wraps ErrTooManyInstructions with the limit and
 // how many of the collected paths ended at untranslatable bytes: many such
 // halts usually mean the flow ran into junk bytes (obfuscation) rather than
@@ -81,7 +91,11 @@ func tooManyInstructionsError(limit int, records []instructionRecord) error {
 			halts++
 		}
 	}
-	return fmt.Errorf("%w (limit %d; %d paths ended at undecodable bytes)", ErrTooManyInstructions, limit, halts)
+	e := &FlowLimitError{Count: len(records), message: fmt.Sprintf("%s (limit %d; %d paths ended at undecodable bytes)", ErrTooManyInstructions, limit, halts)}
+	for _, r := range records[:min(8, len(records))] {
+		e.Sample = append(e.Sample, r.translation)
+	}
+	return e
 }
 
 // translateFailureHalt classes an instruction the engine could not translate.

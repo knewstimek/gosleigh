@@ -25,7 +25,7 @@ import (
 	"github.com/knewstimek/gosleigh/pkg/specs"
 )
 
-func load(t *testing.T, bits int, code []byte, vma uint64) *decomp.Program {
+func load(t testing.TB, bits int, code []byte, vma uint64) *decomp.Program {
 	t.Helper()
 	spec, err := specs.X86(bits, specs.CompilerWindows)
 	if err != nil {
