@@ -105,6 +105,10 @@ func TestDecompileTooManyInstructions(t *testing.T) {
 	if !errors.Is(err, bridge.ErrTooManyInstructions) {
 		t.Fatalf("err = %v, want ErrTooManyInstructions", err)
 	}
+	var failure *decomp.Failure
+	if !errors.As(err, &failure) || failure.Stage != "build" || failure.Partial != nil {
+		t.Fatalf("unexpected build failure: %#v", failure)
+	}
 }
 
 // A path into undecodable bytes ends in halt_baddata(); the rest of the

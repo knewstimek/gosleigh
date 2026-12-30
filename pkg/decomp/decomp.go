@@ -199,12 +199,71 @@ type Result struct {
 // defect on this input, not a caller error.
 var ErrPanic = errors.New("decompiler panic")
 
-// Decompile decompiles fn.
+// Failure preserves the underlying error and a bounded preview of the last
+// completed translation. No mutable analysis objects escape through it.
+type Failure struct {
+	Stage   string
+	Err     error
+	Partial *BuildPreview
+}
+
+func (f *Failure) Error() string { return f.Err.Error() }
+func (f *Failure) Unwrap() error { return f.Err }
+
+type BuildPreview struct {
+	Instructions int      `json:"instructions"`
+	Blocks       int      `json:"blocks"`
+	Pcode        []string `json:"pcode_sample,omitempty"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+// Analysis mutates the graph, but the raw translations are read-only.
+type progress struct {
+	stage        string
+	blocks       int
+	instructions []sla.InstructionTranslation
+	warnings     []string
+}
+
+func (b *progress) enter(stage string, built *bridge.Result) {
+	b.stage = stage
+	if stage == "analysis" {
+		b.blocks = built.Graph.GetSize()
+		b.instructions, b.warnings = built.Instructions, built.Warnings
+	}
+}
+
+func (b *progress) preview() *BuildPreview {
+	if b.instructions == nil {
+		return nil
+	}
+	p := &BuildPreview{Instructions: len(b.instructions), Blocks: b.blocks}
+	p.Warnings = append([]string(nil), b.warnings[:min(3, len(b.warnings))]...)
+	for _, ins := range b.instructions[:min(8, len(b.instructions))] {
+		line := fmt.Sprintf("0x%x:", ins.Address.Offset)
+		for _, op := range ins.Ops[:min(8, len(ins.Ops))] {
+			line += " " + op.OpCode.String()
+		}
+		if len(ins.Ops) > 8 {
+			line += " ..."
+		}
+		if len(ins.Ops) > 0 {
+			p.Pcode = append(p.Pcode, line)
+		}
+	}
+	return p
+}
+
+// Decompile decompiles fn. Use errors.As to inspect a *Failure.
 func (p *Program) Decompile(fn Function) (res *Result, err error) {
+	state := progress{stage: "setup"}
 	defer func() {
 		if r := recover(); r != nil {
 			res = nil
 			err = fmt.Errorf("%w at 0x%x: %v\n%s", ErrPanic, fn.Entry, r, debug.Stack())
+		}
+		if err != nil {
+			err = &Failure{Stage: state.stage, Err: err, Partial: state.preview()}
 		}
 	}()
 
@@ -233,6 +292,7 @@ func (p *Program) Decompile(fn Function) (res *Result, err error) {
 		maxInstr = DefaultMaxInstructions
 	}
 
+	state.stage = "build"
 	built, err := bridge.Build(engine, bridge.BuildConfig{
 		Name:            name,
 		SymbolName:      display,
@@ -258,7 +318,10 @@ func (p *Program) Decompile(fn Function) (res *Result, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("decomp: %w", err)
 	}
-	c, err := bridge.Decompile(engine, built, bridge.DecompileConfig{GhidraFormat: fn.GhidraFormat})
+	c, err := bridge.Decompile(engine, built, bridge.DecompileConfig{
+		GhidraFormat: fn.GhidraFormat,
+		OnStage:      state.enter,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("decomp: %w", err)
 	}

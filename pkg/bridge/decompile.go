@@ -7,6 +7,8 @@ import (
 
 // DecompileConfig controls the decompiler output formatting.
 type DecompileConfig struct {
+	// OnStage runs synchronously before each phase. The result is borrowed.
+	OnStage func(stage string, built *Result)
 	// GhidraFormat enables Ghidra-compatible formatting (no indent, opening brace
 	// on its own line, else on a new line, no space after commas).
 	GhidraFormat bool
@@ -60,6 +62,9 @@ func Decompile(engine *sla.Engine, result *Result, cfg DecompileConfig) (string,
 	// C++ parity: FuncCallSpecs::deindirect -> setRestartPending +
 	// Override::insertIndirectOverride; ActionRestartGroup re-runs flow.
 	for restarts := 0; ; restarts++ {
+		if cfg.OnStage != nil {
+			cfg.OnStage("analysis", result)
+		}
 		db := pcode.NewActionDatabase()
 		db.BuildUniversalAction(nil)
 		db.BuildDefaultGroups()
@@ -78,6 +83,9 @@ func Decompile(engine *sla.Engine, result *Result, cfg DecompileConfig) (string,
 			fd.WarningHeader("Exceeded maximum restarts with more pending")
 			break
 		}
+		if cfg.OnStage != nil {
+			cfg.OnStage("rebuild", result)
+		}
 		next, err := result.rebuild(ov, fd.ProtoOverrides(), fd.DeadcodeDelays(), fd.MultistageJumps(), fd.SizeLockTypes())
 		if err != nil || next == nil || next.Funcdata == nil {
 			break
@@ -91,6 +99,9 @@ func Decompile(engine *sla.Engine, result *Result, cfg DecompileConfig) (string,
 		fd = result.Funcdata
 	}
 
+	if cfg.OnStage != nil {
+		cfg.OnStage("print", result)
+	}
 	p := pcode.NewPrintC().SetRegisterNames(engine.RegisterNamesByLocation())
 	if cfg.ProcessEntryName != "" {
 		p = p.SetProcessEntry(cfg.ProcessEntryName, cfg.GhostParams)
