@@ -11,7 +11,10 @@ func SetVarnodeType(vn *Varnode, dt Datatype) {
 	if dt != nil {
 		dt = sharedTypeFactory.Intern(dt)
 	}
-	vn.typ = dt
+	if vn.typ != dt {
+		vn.invalidateTypeVote()
+		vn.typ = dt
+	}
 }
 
 func (vn *Varnode) Type() Datatype {

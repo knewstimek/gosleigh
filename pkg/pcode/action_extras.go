@@ -310,6 +310,7 @@ func (fc *FuncCallSpecs) DoInputJoin(data *Funcdata, slot1 int, ishislot bool) {
 	}
 	active.JoinTrial(int32(slot1), joinaddr, trial1.GetSize()+trial2.GetSize())
 }
+
 // activeInput/accessors bridge the side map into methods. A linter-visible
 // accessor-style pair is used so the helper is reachable without touching
 // funccallspec.go's declaration list.
@@ -528,15 +529,12 @@ func (fd *Funcdata) FindCoveredInput(size int32, loc address.Address) *Varnode {
 	if fd == nil {
 		return nil
 	}
-	for _, vn := range fd.GetVarnodeBank().AllVarnodes() {
+	for vn := range fd.GetVarnodeBank().inSpace(loc.Space) {
 		if vn == nil || !vn.IsInput() {
 			continue
 		}
-		if vn.Space() != loc.Space {
-			continue
-		}
 		if vn.Offset() > loc.Offset {
-			continue
+			break
 		}
 		if vn.Offset()+uint64(vn.Size()) < loc.Offset+uint64(size) {
 			continue

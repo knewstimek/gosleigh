@@ -306,10 +306,8 @@ func (r *RuleMultiCollapse) apply(op *PcodeOp, data *Funcdata) int {
 	funcEq := false // matching by functional equality
 	nofunc := false // functional equality initially allowed
 	var defcopyr *Varnode
-	matchlist := make([]*Varnode, 0, op.NumInput())
-	for i := 0; i < op.NumInput(); i++ {
-		matchlist = append(matchlist, op.Input(i))
-	}
+	// The search only appends. Cap the slice to keep expansion private.
+	matchlist := op.inputs[:len(op.inputs):len(op.inputs)]
 	// Find base branch to match: first input not defined by a MULTIEQUAL.
 	for i := 0; i < op.NumInput(); i++ {
 		copyr := matchlist[i]
@@ -609,7 +607,7 @@ var batchARuleFactories = []batchARuleFactory{
 	func(group string) Rule { return NewRuleSubNormal(group) },
 	func(group string) Rule { return NewRuleSborrow(group) },
 	func(group string) Rule { return NewRuleLessNotEqualBoolAnd(group) },
-	func(group string) Rule { return NewRuleSignForm(group) },   // CDQ: SUBPIECE(INT_SEXT(x),c) -> INT_SRIGHT
+	func(group string) Rule { return NewRuleSignForm(group) }, // CDQ: SUBPIECE(INT_SEXT(x),c) -> INT_SRIGHT
 	// pointer rules -- C++ ActionPool::registerRule equivalents; inserted before identityel
 	func(group string) Rule { return NewRulePtrArith(group) },
 	func(group string) Rule { return NewRulePtraddUndo(group) },

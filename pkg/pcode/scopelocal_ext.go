@@ -637,7 +637,7 @@ func (sl *ScopeLocal) RestructureVarnode(fd *Funcdata, aliasyes bool) bool {
 	// because its default scope already carries the entries; Gosleigh builds the stack
 	// scope lazily, so it re-stamps here. setVarnodeProperties is idempotent (skips
 	// already-mapped Varnodes), so repeated mainloop passes do not oscillate.
-	for _, vn := range fd.GetVarnodeBank().AllVarnodes() {
+	for vn := range fd.GetVarnodeBank().byLocation {
 		if vn == nil || vn.IsFree() || vn.Space() == nil {
 			continue
 		}

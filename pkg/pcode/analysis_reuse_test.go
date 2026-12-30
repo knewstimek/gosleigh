@@ -140,7 +140,7 @@ func TestMergeCoverChanges(t *testing.T) {
 		t.Fatal("definition change")
 	}
 	m.mergeTest(h, nil)
-	if h.cover.blocks[bb.Index()] == nil {
+	if h.cover.lookup(bb.Index()) == nil {
 		t.Fatal("missing defining block")
 	}
 	vn.AddDescend(new(PcodeOp))

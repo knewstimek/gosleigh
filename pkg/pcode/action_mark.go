@@ -317,13 +317,18 @@ func markExplicitCheckNewToConstructor(vn *Varnode) {
 
 func (a *ActionMarkExplicit) Apply(data *Funcdata) int {
 	multlist := make([]*Varnode, 0)
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+	marked := make(map[*HighVariable]bool)
+	for vn := range data.GetVarnodeBank().byLocation {
 		if vn == nil || vn.IsFree() {
 			continue
 		}
 		descCount := markExplicitBase(vn, defaultMaxImpliedRef)
 		if descCount < 0 {
-			markVarnodeExplicit(vn)
+			vn.SetExplicit()
+			if h := vn.High(); h != nil && h.NumInstances() > 1 && !marked[h] {
+				h.SetExplicit()
+				marked[h] = true
+			}
 			if descCount < -1 {
 				markExplicitCheckNewToConstructor(vn)
 			}
@@ -484,7 +489,7 @@ func markImpliedCheckCover(data *Funcdata, vn *Varnode, stores map[int32][]*Pcod
 		return false
 	}
 	if op.Code() == CPUI_LOAD {
-		for index, cb := range cov.blocks {
+		for index, cb := range cov.entries {
 			for _, storeOp := range stores[index] {
 				// C++ parity: coreaction.cc checkImpliedCover uses
 				// vn->getCover()->contain(storeop,2). Cover::contain with max==2

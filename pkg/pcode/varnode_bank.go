@@ -266,7 +266,7 @@ func (vb *VarnodeBank) CreateDefUnique(size int32, op *PcodeOp) *Varnode {
 // Sets VarnodeInsert -- C++ xref sets Varnode::insert for all non-free varnodes.
 func (vb *VarnodeBank) SetInput(vn *Varnode) {
 	vb.removeLoc(vn)
-	vn.flags |= VarnodeInput | VarnodeInsert
+	vn.SetFlags(VarnodeInput | VarnodeInsert)
 	vb.insertLoc(vn)
 }
 
@@ -276,7 +276,7 @@ func (vb *VarnodeBank) SetInput(vn *Varnode) {
 func (vb *VarnodeBank) SetDef(vn *Varnode, op *PcodeOp) {
 	vb.removeLoc(vn)
 	vn.SetDef(op)
-	vn.flags |= VarnodeWritten | VarnodeInsert
+	vn.SetFlags(VarnodeWritten | VarnodeInsert)
 	vb.insertLoc(vn)
 }
 
@@ -284,7 +284,7 @@ func (vb *VarnodeBank) SetDef(vn *Varnode, op *PcodeOp) {
 // Clears VarnodeInsert -- C++ makeFree clears insert|input|indirect_creation.
 func (vb *VarnodeBank) MakeFree(vn *Varnode) {
 	vb.removeLoc(vn)
-	vn.flags &^= (VarnodeInput | VarnodeWritten | VarnodeInsert | VarnodeIndirectCreation)
+	vn.ClearFlags(VarnodeInput | VarnodeWritten | VarnodeInsert | VarnodeIndirectCreation)
 	vn.SetDef(nil)
 	vb.insertLoc(vn)
 }

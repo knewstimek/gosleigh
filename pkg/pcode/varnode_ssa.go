@@ -199,9 +199,20 @@ func (vn *Varnode) ClearActiveHeritage()        { vn.addlFlags &^= VarnodeActive
 // C++ parity: Varnode::getHigh
 func (vn *Varnode) High() *HighVariable { return vn.high }
 
+func (vn *Varnode) invalidateTypeVote() {
+	if vn.high != nil {
+		vn.high.typeRep = nil
+	}
+}
+
 // SetHigh sets the high-level variable link.
-// C++ parity: Varnode::setHigh
-func (vn *Varnode) SetHigh(hv *HighVariable) { vn.high = hv }
+func (vn *Varnode) SetHigh(hv *HighVariable) {
+	if vn.high != hv {
+		vn.invalidateTypeVote()
+		vn.high = hv
+		vn.invalidateTypeVote()
+	}
+}
 
 // GetSymbolEntry returns the SymbolEntry mapping this Varnode to a Symbol, or nil.
 // C++ parity: Varnode::getSymbolEntry
@@ -259,9 +270,19 @@ func (vn *Varnode) SetSymbolEntry(entry *SymbolEntry) {
 // Flag operations
 // ---------------------------------------------------------------------------
 
-func (vn *Varnode) Flags() uint32           { return vn.flags }
-func (vn *Varnode) SetFlags(fl uint32)      { vn.flags |= fl }
-func (vn *Varnode) ClearFlags(fl uint32)    { vn.flags &^= fl }
+func (vn *Varnode) Flags() uint32 { return vn.flags }
+func (vn *Varnode) SetFlags(fl uint32) {
+	if fl&^vn.flags&(VarnodeWritten|VarnodeInput|VarnodeTypeLock) != 0 {
+		vn.invalidateTypeVote()
+	}
+	vn.flags |= fl
+}
+func (vn *Varnode) ClearFlags(fl uint32) {
+	if fl&vn.flags&(VarnodeWritten|VarnodeInput|VarnodeTypeLock) != 0 {
+		vn.invalidateTypeVote()
+	}
+	vn.flags &^= fl
+}
 func (vn *Varnode) HasFlags(fl uint32) bool { return vn.flags&fl != 0 }
 
 // ---------------------------------------------------------------------------
@@ -376,6 +397,9 @@ func (vn *Varnode) AddDescend(op *PcodeOp) {
 // C++ parity: Varnode::addDescend/eraseDescend setFlags(coverdirty) ->
 // HighVariable::coverDirty.
 func (vn *Varnode) markCoverDirty() {
+	if vn.IsFree() {
+		vn.invalidateTypeVote()
+	}
 	vn.flags |= VarnodeCoverDirty
 	if vn.high != nil {
 		vn.high.MarkCoverDirty()

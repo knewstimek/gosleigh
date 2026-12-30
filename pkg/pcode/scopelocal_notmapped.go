@@ -60,11 +60,14 @@ func (sl *ScopeLocal) isNotMapped(off uint64, size int32) bool {
 // destroys every free Varnode without readers.
 // C++ parity: funcdata_varnode.cc Funcdata::clearDeadVarnodes.
 func (fd *Funcdata) ClearDeadVarnodes() {
-	for _, vn := range fd.vbank.AllVarnodes() {
-		if vn == nil || !vn.HasNoDescend() {
-			continue
+	var dead []*Varnode
+	for vn := range fd.vbank.byLocation {
+		if vn.HasNoDescend() && (vn.IsFree() || vn.IsInput() && !vn.HasAddlFlags(VarnodeLockedInput)) {
+			dead = append(dead, vn)
 		}
-		if vn.IsInput() && !vn.HasAddlFlags(VarnodeLockedInput) {
+	}
+	for _, vn := range dead {
+		if vn.IsInput() {
 			fd.vbank.MakeFree(vn)
 		}
 		if vn.IsFree() {

@@ -2768,7 +2768,7 @@ func multiCseThruCopy(vn *Varnode) *Varnode {
 // is functionally equal to target.
 // C++ parity: coreaction.cc ActionMultiCse::findMatch
 func multiCseFindMatch(bl *BlockBasic, target *PcodeOp, in *Varnode) *PcodeOp {
-	for _, op := range bl.Ops() {
+	for _, op := range bl.opSlice() {
 		if op == target { // Caught up with target, nothing else before it
 			break
 		}
@@ -2806,7 +2806,7 @@ func multiCseFindMatch(bl *BlockBasic, target *PcodeOp, in *Varnode) *PcodeOp {
 func (a *ActionMultiCse) multiCseProcessBlock(data *Funcdata, bl *BlockBasic) bool {
 	var vnlist []*Varnode
 	var targetop, pairop *PcodeOp
-	for _, op := range bl.Ops() {
+	for _, op := range bl.opSlice() {
 		opc := op.Code()
 		if opc == CPUI_COPY {
 			continue
@@ -3033,7 +3033,13 @@ func (a *ActionParamDouble) Apply(data *Funcdata) int {
 		if cs := data.BaseAddr().Space; cs != nil {
 			minDoubleSize = int32(cs.AddrSize) // AddrSpaceManager::getDefaultSize
 		}
-		for _, vn := range data.GetVarnodeBank().AllVarnodes() {
+		var inputs []*Varnode
+		for vn := range data.GetVarnodeBank().byLocation {
+			if vn.IsInput() {
+				inputs = append(inputs, vn)
+			}
+		}
+		for _, vn := range inputs {
 			if vn == nil || !vn.IsInput() || !vn.IsTypeLock() || vn.Type() == nil {
 				continue
 			}
@@ -3341,7 +3347,7 @@ func (a *ActionShadowVar) Apply(data *Funcdata) int {
 		}
 		// Gather MULTIEQUAL ops located at the block's starting address.
 		// C++ parity: the C++ iterates bl->beginOp() while op->getAddr() == startoffset.
-		ops := bb.Ops()
+		ops := bb.opSlice()
 		if len(ops) == 0 {
 			continue
 		}

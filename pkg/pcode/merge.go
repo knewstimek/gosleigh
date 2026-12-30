@@ -295,7 +295,7 @@ func gatherBlockVarnodes(hv *HighVariable, blk int32, unionCover *Cover) []block
 		}
 		vnCov := vnGetCover(vn)
 		if vnCov.IntersectByBlock(blk, unionCover) > 1 {
-			res = append(res, blockInstance{vn, vnCov.blocks[blk]})
+			res = append(res, blockInstance{vn, vnCov.lookup(blk)})
 		}
 	}
 	return res
@@ -319,7 +319,7 @@ func testBlockIntersection(hv *HighVariable, blk int32, bCover *Cover, relOff in
 		}
 		for _, candidate := range blist {
 			vn2 := candidate.vn
-			if candidate.block.Intersect(vnCov.blocks[blk]) > 1 {
+			if candidate.block.Intersect(vnCov.lookup(blk)) > 1 {
 				if vn.Size() == vn2.Size() {
 					if !vn.CopyShadow(vn2) {
 						return true
@@ -728,6 +728,7 @@ func mergeHighVariables(dst, src *HighVariable, cache *HighIntersectTest) {
 	}
 	dst.instances = merged
 	src.instances = nil
+	dst.typeRep, src.typeRep = nil, nil
 	dst.globalLookup, src.globalLookup = nil, nil
 	// Merge covers if available; otherwise mark dst cover as stale.
 	if dst.cover != nil && src.cover != nil {
@@ -1369,6 +1370,11 @@ func (m *Merge) mergeLinear(highvec []*HighVariable) {
 	sort.SliceStable(highvec, func(i, j int) bool { return compareHighByBlock(highvec[i], highvec[j]) })
 	var highstack []*HighVariable
 	for _, high := range highvec {
+		// These cannot join either side of a speculative merge. Keep them
+		// out of the candidate list as well as skipping the current search.
+		if high.IsPersist() || high.IsInput() || high.IsAddrTied() {
+			continue
+		}
 		placed := false
 		for _, dst := range highstack {
 			if !mergeTestSpeculative(dst, high) {
@@ -1667,8 +1673,8 @@ func (m *Merge) eliminateIntersect(vn *Varnode, blocksort []blockVarnodeEntry) {
 
 		// Iterate over all (block, CoverBlock) pairs in 'single' in a stable
 		// order so the chosen trim reads are deterministic across runs.
-		blkKeys := make([]int32, 0, len(single.blocks))
-		for blkIdx := range single.blocks {
+		blkKeys := make([]int32, 0, len(single.blocks)+1)
+		for blkIdx := range single.entries {
 			blkKeys = append(blkKeys, blkIdx)
 		}
 		sort.Slice(blkKeys, func(i, j int) bool { return blkKeys[i] < blkKeys[j] })

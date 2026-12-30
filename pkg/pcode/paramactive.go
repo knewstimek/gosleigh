@@ -808,7 +808,7 @@ func ApplyActiveParamModel(fd *Funcdata) bool {
 	active := NewParamActive(false)
 
 	activeParamKeys := make(map[trialKey]struct{})
-	var filtered []*Varnode
+	localCount := 0
 
 	for vn := range fd.GetVarnodeBank().byLocation {
 		if vn == nil || vn.Space() == nil {
@@ -822,7 +822,7 @@ func ApplyActiveParamModel(fd *Funcdata) bool {
 		// descendant) is NOT a function input and must never seed a trial. The former
 		// unguarded isParamLocation loop promoted exactly such a phantom R8 into the
 		// recovered prototype. Restricting to vn.IsInput() matches beginDef(input).
-		if isParamLocation(vn, model) && vn.IsInput() {
+		if vn.IsInput() && isParamLocation(vn, model) {
 			active.RegisterTrial(vn.Addr(), vn.Size())
 			cur := active.Trial(active.NumTrials() - 1)
 			// C++ parity: coreaction.cc:4737 -- "if (!vn->hasNoDescend())
@@ -836,7 +836,7 @@ func ApplyActiveParamModel(fd *Funcdata) bool {
 			}
 		}
 		if isLocalLocation(vn, model) {
-			filtered = append(filtered, vn)
+			localCount++
 		}
 	}
 
@@ -845,11 +845,16 @@ func ApplyActiveParamModel(fd *Funcdata) bool {
 	if active.NumUsed() == 0 {
 		return false
 	}
+	// Keep locals before parameters, in location order within each group.
+	filtered := make([]*Varnode, localCount, localCount+len(activeParamKeys))
+	localIndex := 0
 	for vn := range fd.GetVarnodeBank().byLocation {
 		if vn == nil {
 			continue
 		}
 		if isLocalLocation(vn, model) {
+			filtered[localIndex] = vn
+			localIndex++
 			continue
 		}
 		if _, ok := activeParamKeys[newTrialKey(vn)]; ok {

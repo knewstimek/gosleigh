@@ -941,7 +941,7 @@ func (h *Heritage) renameRecurse(bl *BlockBasic, graph *BlockGraph,
 	var writeList []stackRecord
 
 	// Phase 1: Process ops in this block
-	for _, op := range bl.Ops() {
+	for _, op := range bl.opSlice() {
 		if op.Code() != CPUI_MULTIEQUAL {
 			// For non-MULTIEQUAL ops: replace inputs in our address range with the
 			// current reaching definition from varStack.
@@ -1046,7 +1046,7 @@ func (h *Heritage) renameRecurse(bl *BlockBasic, graph *BlockGraph,
 		// Find which input slot we correspond to in the successor
 		revIdx := fb.OutRevIndex(i)
 
-		for _, op := range succBB.Ops() {
+		for _, op := range succBB.opSlice() {
 			if op.Code() != CPUI_MULTIEQUAL {
 				break // MULTIEQUALs are at the start
 			}

@@ -296,6 +296,7 @@ func (hv *HighVariable) removeInstance(vn *Varnode) {
 		if w == vn {
 			hv.instances = append(hv.instances[:i], hv.instances[i+1:]...)
 			hv.globalLookup = nil
+			hv.typeRep = nil
 			break
 		}
 	}

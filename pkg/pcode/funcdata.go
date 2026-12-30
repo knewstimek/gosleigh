@@ -876,7 +876,7 @@ func (fd *Funcdata) coverVarnodes(entry *SymbolEntry, list []*Varnode) {
 // whose value only reaches INDIRECTs, so naming can treat it as noise.
 // C++ parity: Funcdata::markIndirectOnly.
 func (fd *Funcdata) MarkIndirectOnly() {
-	for _, vn := range fd.GetVarnodeBank().AllVarnodes() {
+	for vn := range fd.GetVarnodeBank().byLocation {
 		if vn.IsInput() && !vn.IsDirectWrite() && fd.checkIndirectUse(vn) {
 			vn.SetFlags(VarnodeIndirectOnly)
 		}
@@ -1067,12 +1067,20 @@ func (fd *Funcdata) SyncVarnodesWithSymbols(lm *ScopeLocal, updateDatatypes bool
 		return false
 	}
 	updateOccurred := false
+	// SSA versions at the same location are consecutive. Only the storage
+	// match is shared, flags and type updates still apply per version.
+	var last address.Address
+	var lastSize int32
+	var entry *SymbolEntry
 	for vn := range fd.vbank.inSpace(space) {
 		if vn == nil || vn.IsFree() {
 			continue
 		}
 		addr := vn.Addr()
-		entry := lm.FindOverlap(addr, vn.Size())
+		if addr != last || vn.Size() != lastSize {
+			entry = lm.FindOverlap(addr, vn.Size())
+			last, lastSize = addr, vn.Size()
+		}
 		var ct Datatype
 		var fl uint32
 		if entry != nil {

@@ -280,11 +280,33 @@ func (cb *CoverBlock) Merge(op2 *CoverBlock) {
 // ---------------------------------------------------------------------------
 
 // Cover tracks the live range of a variable across all basic blocks.
-// Internally stored as block-index -> CoverBlock map (sparse, only non-empty blocks present).
+// Keep a single block without a map. Promotion must preserve the pointer
+// returned by GetCoverBlock while the cover expands.
 //
 // C++ parity: cover.hh Cover
 type Cover struct {
-	blocks map[int32]*CoverBlock // block Index -> CoverBlock (nil map = empty)
+	blocks map[int32]*CoverBlock
+	only   *CoverBlock
+	index  int32
+}
+
+func (c *Cover) lookup(i int32) *CoverBlock {
+	if c.only != nil && i == c.index {
+		return c.only
+	}
+	return c.blocks[i]
+}
+
+func (c *Cover) entries(yield func(int32, *CoverBlock) bool) {
+	if c.only != nil {
+		yield(c.index, c.only)
+		return
+	}
+	for i, b := range c.blocks {
+		if !yield(i, b) {
+			return
+		}
+	}
 }
 
 // intersectOpSet reports whether an op of the set lies strictly inside this
@@ -303,7 +325,7 @@ func (c *Cover) intersectOpSet(opList []*PcodeOp, blockStart []int, affects func
 	setIndex := int32(opList[opIndex].Parent().Index())
 	first := int32(opList[0].Parent().Index())
 	var keys []int32
-	for k := range c.blocks {
+	for k := range c.entries {
 		if k >= first {
 			keys = append(keys, k)
 		}
@@ -321,7 +343,7 @@ func (c *Cover) intersectOpSet(opList []*PcodeOp, blockStart []int, affects func
 			opIndex = blockStart[setBlock]
 			setIndex = int32(opList[opIndex].Parent().Index())
 		} else {
-			cb := c.blocks[coverIndex]
+			cb := c.lookup(coverIndex)
 			k++
 			opMax := len(opList)
 			setBlock++
@@ -346,27 +368,17 @@ func (c *Cover) intersectOpSet(opList []*PcodeOp, blockStart []int, affects func
 	return false
 }
 
-// ensureMap initialises the map lazily.
-func (c *Cover) ensureMap() {
-	if c.blocks == nil {
-		c.blocks = make(map[int32]*CoverBlock)
-	}
-}
-
 // Clear removes all cover data.
 // C++ parity: Cover::clear
 func (c *Cover) Clear() {
-	c.blocks = nil
+	*c = Cover{}
 }
 
 // GetCoverBlock returns the CoverBlock for block i, or an empty one if absent.
 // C++ parity: Cover::getCoverBlock
 func (c *Cover) GetCoverBlock(i int32) *CoverBlock {
-	if c.blocks == nil {
-		return &CoverBlock{}
-	}
-	cb, ok := c.blocks[i]
-	if !ok {
+	cb := c.lookup(i)
+	if cb == nil {
 		return &CoverBlock{}
 	}
 	return cb
@@ -374,7 +386,17 @@ func (c *Cover) GetCoverBlock(i int32) *CoverBlock {
 
 // getOrCreate returns the existing CoverBlock for block i, creating it if needed.
 func (c *Cover) getOrCreate(i int32) *CoverBlock {
-	c.ensureMap()
+	if c.blocks == nil {
+		if c.only == nil {
+			c.only, c.index = &CoverBlock{}, i
+			return c.only
+		}
+		if i == c.index {
+			return c.only
+		}
+		c.blocks = map[int32]*CoverBlock{c.index: c.only}
+		c.only = nil
+	}
 	cb, ok := c.blocks[i]
 	if !ok {
 		cb = &CoverBlock{}
@@ -388,14 +410,9 @@ func (c *Cover) getOrCreate(i int32) *CoverBlock {
 // C++ parity: Cover::intersect(const Cover&)
 func (c *Cover) Intersect(op2 *Cover) int {
 	res := 0
-	if c.blocks == nil || op2.blocks == nil {
-		return 0
-	}
-	// Parallel scan over sorted block indices.
-	// For efficiency, iterate over the smaller map and look up in the larger.
-	for idx, cb := range c.blocks {
-		cb2, ok := op2.blocks[idx]
-		if !ok {
+	for idx, cb := range c.entries {
+		cb2 := op2.lookup(idx)
+		if cb2 == nil {
 			continue
 		}
 		newres := cb.Intersect(cb2)
@@ -412,15 +429,8 @@ func (c *Cover) Intersect(op2 *Cover) int {
 // IntersectByBlock checks intersection only on a specific block.
 // C++ parity: Cover::intersectByBlock
 func (c *Cover) IntersectByBlock(blk int32, op2 *Cover) int {
-	if c.blocks == nil || op2.blocks == nil {
-		return 0
-	}
-	cb, ok := c.blocks[blk]
-	if !ok {
-		return 0
-	}
-	cb2, ok := op2.blocks[blk]
-	if !ok {
+	cb, cb2 := c.lookup(blk), op2.lookup(blk)
+	if cb == nil || cb2 == nil {
 		return 0
 	}
 	return cb.Intersect(cb2)
@@ -431,16 +441,13 @@ func (c *Cover) IntersectByBlock(blk int32, op2 *Cover) int {
 // to the returned slice.
 // C++ parity: Cover::intersectList (cover.cc:307)
 func (c *Cover) IntersectList(op2 *Cover, level int) []int32 {
-	if c.blocks == nil || op2.blocks == nil {
-		return nil
-	}
 	var out []int32
-	smaller := c.blocks
-	if len(op2.blocks) < len(smaller) {
-		smaller = op2.blocks
+	smaller := c
+	if len(op2.blocks) < len(c.blocks) {
+		smaller = op2
 	}
-	for idx := range smaller {
-		cb, cb2 := c.blocks[idx], op2.blocks[idx]
+	for idx := range smaller.entries {
+		cb, cb2 := c.lookup(idx), op2.lookup(idx)
 		if cb != nil && cb2 != nil && cb.Intersect(cb2) >= level {
 			out = append(out, idx)
 		}
@@ -451,16 +458,10 @@ func (c *Cover) IntersectList(op2 *Cover, level int) []int32 {
 // Merge combines op2 into this Cover (union), block by block.
 // C++ parity: Cover::merge
 func (c *Cover) Merge(op2 *Cover) {
-	if op2.blocks == nil {
-		return
-	}
-	c.ensureMap()
-	for idx, cb2 := range op2.blocks {
-		cb, ok := c.blocks[idx]
-		if !ok {
-			// Copy the CoverBlock by value.
-			copied := *cb2
-			c.blocks[idx] = &copied
+	for idx, cb2 := range op2.entries {
+		cb := c.lookup(idx)
+		if cb == nil {
+			*c.getOrCreate(idx) = *cb2
 		} else {
 			cb.Merge(cb2)
 		}
@@ -471,7 +472,7 @@ func (c *Cover) Merge(op2 *Cover) {
 // Clears any previous cover first.
 // C++ parity: Cover::addDefPoint
 func (c *Cover) AddDefPoint(vn *Varnode) {
-	c.blocks = make(map[int32]*CoverBlock)
+	c.Clear()
 	def := vn.Def()
 	if def != nil {
 		bb := def.Parent()
@@ -575,7 +576,7 @@ func (c *Cover) AddRefPoint(ref *PcodeOp, vn *Varnode) {
 // C++ parity: Cover::compareTo (first map key).
 func (c *Cover) firstBlock() int32 {
 	first := int32(1000000)
-	for blk := range c.blocks {
+	for blk := range c.entries {
 		if blk < first {
 			first = blk
 		}
@@ -622,11 +623,8 @@ func (c *Cover) ContainVarnodeDef(vn *Varnode) int {
 		}
 		blk = parent.Index()
 	}
-	if c.blocks == nil {
-		return 0
-	}
-	cb, ok := c.blocks[blk]
-	if !ok {
+	cb := c.lookup(blk)
+	if cb == nil {
 		return 0
 	}
 	// For an input varnode def==nil maps to index 0 (same as coverIndexBegin).

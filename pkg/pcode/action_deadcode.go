@@ -26,6 +26,7 @@ import (
 // C++ parity: action.hh ActionDeadCode (simplified)
 type ActionDeadCode struct {
 	ActionBase
+	work []*Varnode
 }
 
 func NewActionDeadCode(group string) *ActionDeadCode {
@@ -122,11 +123,18 @@ func (a *ActionDeadCode) Apply(data *Funcdata) int {
 // data-flow transform that should repeat the main loop.
 func (a *ActionDeadCode) applyConsume(data *Funcdata) int {
 	ca := newConsumeAnalysis()
+	ca.worklist = a.work[:0]
 	ca.computeConsumed(data)
-	for _, vn := range data.GetVarnodeBank().AllVarnodes() { // Location order
-		if !vn.IsWritten() {
-			continue
+	// Removal mutates the location index. Snapshot only the candidates.
+	candidates := ca.worklist[:0]
+	for vn := range data.GetVarnodeBank().byLocation {
+		if vn.IsWritten() && (!vn.consumeSeen || vn.Consumed() == 0) {
+			candidates = append(candidates, vn)
 		}
+	}
+	// Keep the backing array for the next pass without retaining nodes.
+	a.work = candidates[:0]
+	for _, vn := range candidates {
 		op := vn.Def()
 		if op == nil || op.IsDead() || op.Output() != vn {
 			continue
@@ -146,6 +154,7 @@ func (a *ActionDeadCode) applyConsume(data *Funcdata) int {
 			data.seenDeadcode(sp) // A value that is never used but bangs around
 		}
 	}
+	clear(a.work[:cap(a.work)])
 	data.ClearDeadVarnodes()
 	return 0
 }

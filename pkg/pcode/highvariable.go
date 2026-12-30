@@ -35,6 +35,7 @@ type HighVariable struct {
 	mergeClasses int
 	name         string
 	instances    []*Varnode
+	typeRep      *Varnode
 	globalLookup *globalLookup
 	datatype     Datatype // type annotation; nil means unknown
 
@@ -179,6 +180,7 @@ func (hv *HighVariable) AddInstance(vn *Varnode) {
 	hv.instances = append(hv.instances, nil)
 	copy(hv.instances[at+1:], hv.instances[at:])
 	hv.instances[at] = vn
+	hv.typeRep = nil
 	hv.globalLookup = nil
 	hv.MarkCoverDirty()
 	vn.SetHigh(hv)
@@ -326,8 +328,8 @@ func (hv *HighVariable) PhysicalRep() *Varnode {
 
 // Type returns the data-type of the high variable: that of its most locked,
 // most specific member. The stored annotation is only a fallback for a high
-// whose members carry no type yet. Recomputed on each call instead of cached
-// with a dirty flag, so member type changes are always seen.
+// whose members carry no type yet. Cache only the vote: stripType also
+// depends on symbol bindings that can change after a merge.
 // C++ parity: HighVariable::getType -> updateType / getTypeRepresentative.
 func (hv *HighVariable) Type() Datatype {
 	if hv == nil {
@@ -336,8 +338,15 @@ func (hv *HighVariable) Type() Datatype {
 	if hv.finalType != nil {
 		return hv.finalType
 	}
+	if hv.typeRep != nil {
+		return hv.stripType(hv.typeRep.Type())
+	}
+	cacheable := len(hv.instances) > 1
 	var rep *Varnode
 	for _, vn := range hv.instances {
+		if vn != nil && vn.High() != hv {
+			cacheable = false
+		}
 		if vn == nil || vn.Type() == nil {
 			continue
 		}
@@ -360,6 +369,9 @@ func (hv *HighVariable) Type() Datatype {
 	}
 	if rep == nil {
 		return hv.datatype
+	}
+	if cacheable {
+		hv.typeRep = rep
 	}
 	return hv.stripType(rep.Type())
 }
