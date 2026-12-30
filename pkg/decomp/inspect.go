@@ -15,6 +15,7 @@ import (
 type Query struct {
 	View   string
 	Opcode string
+	Flow   string
 	Offset int
 	Limit  int
 }
@@ -49,12 +50,16 @@ type Operation struct {
 	Block          int
 	Opcode, Output string
 	Inputs         []string
+	Flow           *FlowInfo
 }
 
 // Inspect returns summary, cfg, pcode or initial SSA dataflow without printing C.
 func (p *Program) Inspect(fn Function, q Query) (*Inspection, error) {
 	q.View = strings.ToLower(strings.TrimSpace(q.View))
 	q.Opcode = strings.ToUpper(strings.TrimSpace(q.Opcode))
+	if err := q.ValidateFlow(); err != nil {
+		return nil, err
+	}
 	if q.View == "summary" && q.Offset != 0 {
 		return nil, fmt.Errorf("summary has a single row")
 	}
@@ -65,7 +70,7 @@ func (p *Program) Inspect(fn Function, q Query) (*Inspection, error) {
 		}
 	case "pcode", "dataflow":
 		if q.Opcode != "" {
-			found := false
+			found := q.View == "dataflow" && q.Opcode == "INPUT"
 			for code := pcode.OpCode(1); code < pcode.CPUI_MAX; code++ {
 				if code.String() == q.Opcode {
 					found = true
@@ -112,14 +117,17 @@ func (out *Inspection) take(q Query) bool {
 
 func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 	fd, g := b.Funcdata, b.Graph
-	if q.View == "dataflow" {
-		fd.OpHeritage()
-	}
-	out.Warnings = append(append([]string(nil), b.Warnings...), fd.AnalysisWarnings()...)
+	out.Warnings = append([]string(nil), b.Warnings...)
 	var regs map[string]string
 	if q.View == "pcode" || q.View == "dataflow" {
 		regs = engine.RegisterNamesByLocation()
 	}
+	if q.View == "dataflow" {
+		out.collectFlow(fd, regs, q)
+		out.Warnings = append(out.Warnings, fd.AnalysisWarnings()...)
+		return
+	}
+	out.Warnings = append(out.Warnings, fd.AnalysisWarnings()...)
 	if q.View == "pcode" {
 		for _, ins := range b.Instructions {
 			for _, op := range ins.Ops {
@@ -189,18 +197,6 @@ func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 				}
 				continue
 			}
-			code := op.Code().String()
-			if (q.Opcode != "" && q.Opcode != code) || !out.take(q) {
-				continue
-			}
-			row := Operation{Address: op.Addr().Offset, Block: int(bl.Index()), Opcode: code}
-			if op.Output() != nil {
-				row.Output = value(regs, op.Output())
-			}
-			for j := 0; j < op.NumInput(); j++ {
-				row.Inputs = append(row.Inputs, value(regs, op.Input(j)))
-			}
-			out.Operations = append(out.Operations, row)
 		}
 	}
 	if q.View == "summary" {

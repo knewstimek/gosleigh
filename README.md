@@ -86,6 +86,8 @@ call, load and store counts. Use `cfg` for basic blocks and successor IDs, `pcod
 translated operations or `dataflow` for initial SSA values. These views do not print C.
 
 For example, `decomp.Query{View: "dataflow", Opcode: "LOAD", Limit: 32}` selects loads.
+Set `Flow` to `def #12`, `uses #12`, `value #12` (both) or `origin #12` for a function-local SSA ID.
+Use `links` separately for inferred call arguments and returns. Unsigned bounds are estimates.
 Pass a nonzero `Inspection.Next` as the next query's `Offset`. The default limit is 512 rows.
 Match an output to inputs with the same `#` ID within a function. Widths are in bytes.
 A trailing `?` marks unresolved storage. Counts include implicit operations such as stack

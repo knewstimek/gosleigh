@@ -665,6 +665,15 @@ func (fd *Funcdata) resolveStackSpace(model *ProtoModel) {
 // CalcNZMask computes non-zero masks for all varnodes.
 // C++ parity: funcdata.hh Funcdata::calcNZMask
 func (fd *Funcdata) CalcNZMask() {
+	fd.calcNZMask(true)
+}
+
+// CalcInspectionMasks leaves base-register alignment unknown.
+func (fd *Funcdata) CalcInspectionMasks() {
+	fd.calcNZMask(false)
+}
+
+func (fd *Funcdata) calcNZMask(assumeAlignment bool) {
 	type opNode struct {
 		op   *PcodeOp
 		slot int
@@ -712,7 +721,7 @@ func (fd *Funcdata) CalcNZMask() {
 					vn.SetNZMask(vn.Offset())
 				} else if vn.IsTypeLock() && vn.Type() != nil && vn.Type().Metatype() == TYPE_BOOL {
 					vn.SetNZMask(1)
-				} else if vn.IsSpaceBase() {
+				} else if assumeAlignment && vn.IsSpaceBase() {
 					// A spacebase input is treated as aligned.
 					vn.SetNZMask(maskForSize(vn.Size()) &^ 0xff)
 				} else {

@@ -149,8 +149,8 @@ type HostFunction struct {
 	// Inline: the prototype is inlined (an inline attribute or a call-fixup
 	// injection). C++ parity: FuncProto::isInline.
 	Inline bool
-	Params    []HostParam
-	Output    *HostParam
+	Params []HostParam
+	Output *HostParam
 	// UnlockedParams are the parameters of a prototype whose input is not
 	// locked (their types are not binding, except a this pointer's).
 	// C++ parity: the ProtoParameters of an unlocked FuncProto store.
@@ -233,6 +233,14 @@ func newFuncCallSpecs(fd *Funcdata, op *PcodeOp) *FuncCallSpecs {
 // GetName returns the callee's display name ("" when unknown).
 // C++ parity: FuncCallSpecs::getName.
 func (fc *FuncCallSpecs) GetName() string { return fc.name }
+
+// LockedReturn reports the declared storage even if the caller discards the result.
+func (fc *FuncCallSpecs) LockedReturn() (ProtoSlot, bool) {
+	if o := fc.lockedOut; fc.IsOutputLocked() && o != nil && o.Addr.Space != nil && o.Size > 0 && o.Type != nil && o.Type.Metatype() != TYPE_VOID {
+		return *o, true
+	}
+	return ProtoSlot{}, false
+}
 
 // GetEntryAddress returns the callee entry address of a direct call.
 // C++ parity: FuncCallSpecs::getEntryAddress.
