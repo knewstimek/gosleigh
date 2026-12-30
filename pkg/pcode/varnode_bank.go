@@ -365,6 +365,15 @@ func (vb *VarnodeBank) AllVarnodes() []*Varnode {
 	return vb.locTree.all()
 }
 
+// CreationIndex is a snapshot indexed by CreateIndex. Removed nodes leave holes.
+func (vb *VarnodeBank) CreationIndex() []*Varnode {
+	index := make([]*Varnode, vb.createIndex)
+	for vn := range vb.byLocation {
+		index[vn.CreateIndex()] = vn
+	}
+	return index
+}
+
 // Only for passes that leave the location index unchanged.
 func (vb *VarnodeBank) byLocation(yield func(*Varnode) bool) {
 	for _, chunk := range vb.locTree.chunks {

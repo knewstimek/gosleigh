@@ -3642,7 +3642,7 @@ func (s *printCState) locationIsSigned(ref *Varnode) bool {
 	spc := ref.Space()
 	off := ref.Offset()
 	sz := ref.Size()
-	for _, other := range s.fd.GetVarnodeBank().AllVarnodes() {
+	for _, other := range s.fd.GetVarnodeBank().LocExact(ref.Addr(), sz) {
 		if other == nil || other == ref {
 			continue
 		}
@@ -4462,7 +4462,7 @@ func (s *printCState) renderPtrSubSpacebaseSymbol(base, off *Varnode, valueon bo
 	}
 	if sym.Category() == SymbolFakeInput || sym.Category() == SymbolFunctionParameter {
 		// An unnamed stack-input Symbol prints as its parameter.
-		for _, vn := range s.fd.GetVarnodeBank().AllVarnodes() {
+		for vn := range s.fd.GetVarnodeBank().byLocation {
 			if vn.IsInput() && vn.Space() == spc && vn.Offset() == entry.Addr().Offset {
 				name = s.lang.Atom(s.nameOf(vn))
 				break

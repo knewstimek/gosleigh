@@ -10,6 +10,9 @@ func (op *PcodeOp) ConstantOutput() (uint64, bool) {
 			return 0, false
 		}
 	}
+	if op.Code() == CPUI_COPY && len(op.inputs) == 1 && op.inputs[0].IsConstant() {
+		return op.inputs[0].Offset() & maskForSize(op.Output().Size()), true
+	}
 	x, ok := evalConstOp(op)
 	return x & maskForSize(op.Output().Size()), ok
 }

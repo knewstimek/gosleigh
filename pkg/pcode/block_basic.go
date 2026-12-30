@@ -50,6 +50,9 @@ func (bb *BlockBasic) opPosition(op *PcodeOp) int {
 	return op.blockPos
 }
 
+// Position returns the current instruction order within this block, or -1.
+func (bb *BlockBasic) Position(op *PcodeOp) int { return bb.opPosition(op) }
+
 // link puts op into the list between prev and next (either may be nil).
 func (bb *BlockBasic) link(op, prev, next *PcodeOp) {
 	if op.inBlock != nil {

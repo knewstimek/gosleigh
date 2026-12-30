@@ -59,8 +59,8 @@ func (p *Program) Inspect(fn Function, q Query) (*Inspection, error) {
 	if err := q.Validate(); err != nil {
 		return nil, err
 	}
-	if q.InitialFlow() {
-		session, err := p.PrepareFlow(fn)
+	if q.View == "dataflow" {
+		session, err := p.prepare(fn, !q.InitialFlow())
 		if err != nil {
 			return nil, err
 		}
@@ -135,14 +135,10 @@ func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 	fd, g := b.Funcdata, b.Graph
 	out.Warnings = append([]string(nil), b.Warnings...)
 	var regs map[string]string
-	if q.View == "pcode" || q.View == "dataflow" {
+	if q.View == "pcode" {
 		regs = engine.RegisterNamesByLocation()
 	}
-	if q.View == "dataflow" {
-		out.collectFlow(fd, regs, q, nil)
-		out.Warnings = append(out.Warnings, fd.AnalysisWarnings()...)
-		return
-	}
+
 	out.Warnings = append(out.Warnings, fd.AnalysisWarnings()...)
 	if q.View == "pcode" {
 		for _, ins := range b.Instructions {
@@ -186,7 +182,7 @@ func (out *Inspection) collect(engine *sla.Engine, b *bridge.Result, q Query) {
 			out.Blocks = append(out.Blocks, row)
 			continue
 		}
-		for _, op := range bb.Ops() {
+		for op := bb.FirstOp(); op != nil; op = op.NextOp() {
 			if op.IsDead() {
 				continue
 			}

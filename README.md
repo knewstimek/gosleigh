@@ -89,6 +89,7 @@ For example, `decomp.Query{View: "dataflow", Opcode: "LOAD", Limit: 32}` selects
 Set `Flow` to `def #12`, `uses #12`, `value #12` (both) or `origin #12` for a function-local SSA ID.
 Use `links` separately for inferred call arguments and returns. Unsigned bounds are estimates.
 For repeated initial SSA queries, call `prog.PrepareFlow(fn)` once and use `session.Inspect(q)` sequentially.
+Use `prog.PrepareLinks(fn)` for repeated `links` queries. Keep IDs within their original session.
 On failure, check `Failure.Stage` and `Failure.Partial`. An incomplete preview has no final block count.
 Pass a nonzero `Inspection.Next` as the next query's `Offset`. The default limit is 512 rows.
 Match an output to inputs with the same `#` ID within a function. Widths are in bytes.

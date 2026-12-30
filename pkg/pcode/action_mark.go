@@ -14,6 +14,8 @@
 
 package pcode
 
+import "slices"
+
 const (
 	defaultMaxImpliedRef      = 2
 	defaultMaxTermDuplication = 2
@@ -474,7 +476,7 @@ func markImpliedPossibleAlias(vn1, vn2 *Varnode, depth int) bool {
 	return true
 }
 
-func markImpliedCheckCover(data *Funcdata, vn *Varnode, stores map[int32][]*PcodeOp) bool {
+func markImpliedCheckCover(data *Funcdata, vn *Varnode, stores map[int32][]*PcodeOp, calls map[int32][]uint64) bool {
 	if vn == nil || vn.Def() == nil {
 		return false
 	}
@@ -532,18 +534,8 @@ func markImpliedCheckCover(data *Funcdata, vn *Varnode, stores map[int32][]*Pcod
 	// CALLIND): a LOAD may be folded across a CALLOTHER such as UNLOCK().
 	// C++ parity: ActionMarkImplied::checkImpliedCover (data.numCalls()).
 	if op.IsCall() || op.Code() == CPUI_LOAD {
-		for i := 0; i < data.NumCalls(); i++ {
-			callOp := data.GetCallSpecs(i).op
-			if callOp == nil || callOp.IsDead() {
-				continue
-			}
-			callBlock := callOp.Parent()
-			if callBlock == nil {
-				continue
-			}
-			// C++ parity: vn->getCover()->contain(callop,2) -- interior only.
-			cb := cov.GetCoverBlock(callBlock.Index())
-			if cb.Contain(callOp) && cb.Boundary(callOp) == 0 {
+		for idx, cb := range cov.entries {
+			if callWithin(calls[idx], cb) {
 				return false
 			}
 		}
@@ -551,7 +543,33 @@ func markImpliedCheckCover(data *Funcdata, vn *Varnode, stores map[int32][]*Pcod
 	return true
 }
 
+// Call positions are positive. Neither endpoint counts as a crossing.
+func callWithin(positions []uint64, cb *CoverBlock) bool {
+	if len(positions) == 0 || cb.Empty() {
+		return false
+	}
+	lo, hi := getOpUIndex(cb.start), getOpUIndex(cb.stop)
+	if lo > hi {
+		return positions[0] < hi || positions[len(positions)-1] > lo
+	}
+	if lo == hi {
+		return false
+	}
+	i, _ := slices.BinarySearch(positions, lo+1)
+	return i < len(positions) && positions[i] < hi
+}
+
 func (a *ActionMarkImplied) Apply(data *Funcdata) int {
+	calls := make(map[int32][]uint64)
+	for i, n := 0, data.NumCalls(); i < n; i++ {
+		if fc := data.GetCallSpecs(i); fc != nil && fc.op != nil && !fc.op.IsDead() && fc.op.Parent() != nil {
+			idx := fc.op.Parent().Index()
+			calls[idx] = append(calls[idx], getOpUIndex(fc.op))
+		}
+	}
+	for _, positions := range calls {
+		slices.Sort(positions)
+	}
 	merge := NewMerge(data)
 	// This pass changes variable flags, not the set of live stores.
 	stores := make(map[int32][]*PcodeOp)
@@ -572,7 +590,7 @@ func (a *ActionMarkImplied) Apply(data *Funcdata) int {
 			top := &stack[len(stack)-1]
 			vncur := top.vn
 			if top.idx >= len(top.desc) {
-				checkResult := markImpliedCheckCover(data, vncur, stores)
+				checkResult := markImpliedCheckCover(data, vncur, stores, calls)
 				if !checkResult {
 					markVarnodeExplicit(vncur)
 				} else {

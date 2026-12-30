@@ -50,7 +50,9 @@ func canonicalPair(h1, h2 *HighVariable) highPair {
 // HighIntersectTest caches pairwise Cover intersection test results.
 // C++ parity: variable.hh HighIntersectTest
 type HighIntersectTest struct {
-	cache map[highPair]bool
+	covers    map[*Varnode]*Cover
+	intervals map[*HighVariable]*blockIntervals
+	cache     map[highPair]bool
 	// fd supplies the ops that may write a stack variable indirectly
 	// (affectingOps, built lazily). C++ parity: HighIntersectTest::affectingOps.
 	fd           *Funcdata
@@ -257,7 +259,7 @@ func (t *HighIntersectTest) Intersection(h1, h2 *HighVariable) bool {
 	if v, ok := t.cache[key]; ok && clean {
 		return v
 	}
-	result := computeHighIntersection(h1, h2)
+	result := t.computeHighIntersection(h1, h2)
 	if !result {
 		if t1, t2 := h1.IsAddrTied(), h2.IsAddrTied(); t1 != t2 {
 			if t1 {
@@ -279,6 +281,56 @@ func vnGetCover(vn *Varnode) *Cover {
 	return c
 }
 
+func (t *HighIntersectTest) individual(vn *Varnode) *Cover {
+	if t.covers == nil {
+		return vnGetCover(vn)
+	}
+	if c := t.covers[vn]; c != nil {
+		return c
+	}
+	c := vnGetCover(vn)
+	t.covers[vn] = c
+	return c
+}
+
+type blockIntervals struct {
+	block int32
+	count int
+	spans []instanceSpan
+}
+type instanceSpan struct {
+	vn     *Varnode
+	lo, hi uint64
+}
+
+// Keep only the most recently queried block per group. A merge grows
+// the destination and empties the source, invalidating both counts.
+func (t *HighIntersectTest) spans(h *HighVariable, blk int32) []instanceSpan {
+	if t.intervals == nil {
+		t.intervals = make(map[*HighVariable]*blockIntervals)
+	}
+	set := t.intervals[h]
+	if set == nil {
+		set = new(blockIntervals)
+		t.intervals[h] = set
+	}
+	if set.block == blk && set.count == len(h.instances) {
+		return set.spans
+	}
+	set.block, set.count = blk, len(h.instances)
+	set.spans = set.spans[:0]
+	for _, vn := range h.instances {
+		if vn == nil {
+			continue
+		}
+		cb := t.individual(vn).lookup(blk)
+		if cb != nil && !cb.Empty() {
+			set.spans = append(set.spans, instanceSpan{vn, getOpUIndex(cb.start), getOpUIndex(cb.stop)})
+		}
+	}
+	return set.spans
+}
+
 type blockInstance struct {
 	vn    *Varnode
 	block *CoverBlock
@@ -287,13 +339,13 @@ type blockInstance struct {
 // gatherBlockVarnodes collects instances of hv whose individual Cover has a
 // level > 1 intersection with unionCover on block blk.
 // C++ parity: HighIntersectTest::gatherBlockVarnodes (variable.cc:947)
-func gatherBlockVarnodes(hv *HighVariable, blk int32, unionCover *Cover) []blockInstance {
+func (t *HighIntersectTest) gatherBlockVarnodes(hv *HighVariable, blk int32, unionCover *Cover) []blockInstance {
 	var res []blockInstance
 	for _, vn := range hv.instances {
 		if vn == nil {
 			continue
 		}
-		vnCov := vnGetCover(vn)
+		vnCov := t.individual(vn)
 		if vnCov.IntersectByBlock(blk, unionCover) > 1 {
 			res = append(res, blockInstance{vn, vnCov.lookup(blk)})
 		}
@@ -305,28 +357,51 @@ func gatherBlockVarnodes(hv *HighVariable, blk int32, unionCover *Cover) []block
 // blist on block blk.  A real intersection is one not explained by copy
 // shadowing.  Returns true when merging would be unsafe.
 // C++ parity: HighIntersectTest::testBlockIntersection (variable.cc:968)
-func testBlockIntersection(hv *HighVariable, blk int32, bCover *Cover, relOff int64, blist []blockInstance) bool {
+func (t *HighIntersectTest) testBlockIntersection(hv *HighVariable, blk int32, bCover *Cover, relOff int64, blist []blockInstance) bool {
 	if len(blist) == 0 {
+		return false
+	}
+	if t.covers != nil && len(hv.instances) >= 32 {
+		cb := bCover.lookup(blk)
+		if cb == nil || cb.Empty() {
+			return false
+		}
+		lo, hi := getOpUIndex(cb.start), getOpUIndex(cb.stop)
+		for _, span := range t.spans(hv, blk) {
+			if intersectRanges(span.lo, span.hi, lo, hi) < 2 {
+				continue
+			}
+			if intersectsInstance(span.vn, t.individual(span.vn).lookup(blk), relOff, blist) {
+				return true
+			}
+		}
 		return false
 	}
 	for _, vn := range hv.instances {
 		if vn == nil {
 			continue
 		}
-		vnCov := vnGetCover(vn)
+		vnCov := t.individual(vn)
 		if vnCov.IntersectByBlock(blk, bCover) < 2 {
 			continue
 		}
-		for _, candidate := range blist {
-			vn2 := candidate.vn
-			if candidate.block.Intersect(vnCov.lookup(blk)) > 1 {
-				if vn.Size() == vn2.Size() {
-					if !vn.CopyShadow(vn2) {
-						return true
-					}
-				} else if !vn.PartialCopyShadow(vn2, relOff) {
+		if intersectsInstance(vn, vnCov.lookup(blk), relOff, blist) {
+			return true
+		}
+	}
+	return false
+}
+
+func intersectsInstance(vn *Varnode, block *CoverBlock, relOff int64, blist []blockInstance) bool {
+	for _, candidate := range blist {
+		vn2 := candidate.vn
+		if candidate.block.Intersect(block) > 1 {
+			if vn.Size() == vn2.Size() {
+				if !vn.CopyShadow(vn2) {
 					return true
 				}
+			} else if !vn.PartialCopyShadow(vn2, relOff) {
+				return true
 			}
 		}
 	}
@@ -336,18 +411,18 @@ func testBlockIntersection(hv *HighVariable, blk int32, bCover *Cover, relOff in
 // highBlockIntersection tests if h1 and h2 have a real intersection on block blk,
 // including the pieces overlapping either one.
 // C++ parity: HighIntersectTest::blockIntersection (variable.cc:998).
-func highBlockIntersection(h1, h2 *HighVariable, blk int32) bool {
+func (t *HighIntersectTest) highBlockIntersection(h1, h2 *HighVariable, blk int32) bool {
 	c1 := h1.getCover()
 	c2 := h2.getCover()
-	blist := gatherBlockVarnodes(h2, blk, c1)
-	if testBlockIntersection(h1, blk, c2, 0, blist) {
+	blist := t.gatherBlockVarnodes(h2, blk, c1)
+	if t.testBlockIntersection(h1, blk, c2, 0, blist) {
 		return true
 	}
 	var aInter []*variablePiece
 	if h1.piece != nil {
 		aInter = h1.piece.intersections()
 		for _, ip := range aInter {
-			if testBlockIntersection(ip.high, blk, c2, ip.offset-h1.piece.offset, blist) {
+			if t.testBlockIntersection(ip.high, blk, c2, ip.offset-h1.piece.offset, blist) {
 				return true
 			}
 		}
@@ -355,8 +430,8 @@ func highBlockIntersection(h1, h2 *HighVariable, blk int32) bool {
 	if h2.piece != nil {
 		for _, bp := range h2.piece.intersections() {
 			bOff := bp.offset - h2.piece.offset
-			bl := gatherBlockVarnodes(bp.high, blk, c1)
-			if testBlockIntersection(h1, blk, c2, -bOff, bl) {
+			bl := t.gatherBlockVarnodes(bp.high, blk, c1)
+			if t.testBlockIntersection(h1, blk, c2, -bOff, bl) {
 				return true
 			}
 			for _, ip := range aInter {
@@ -367,7 +442,7 @@ func highBlockIntersection(h1, h2 *HighVariable, blk int32) bool {
 				if off < 0 && -off >= ip.size {
 					continue
 				}
-				if testBlockIntersection(ip.high, blk, c2, off, bl) {
+				if t.testBlockIntersection(ip.high, blk, c2, off, bl) {
 					return true
 				}
 			}
@@ -380,14 +455,14 @@ func highBlockIntersection(h1, h2 *HighVariable, blk int32) bool {
 // Phase 1 uses union covers to find candidate blocks; phase 2 uses individual
 // varnode covers and copy-shadow filtering to eliminate false positives.
 // C++ parity: HighIntersectTest::intersection (variable.cc:1166), base algorithm only.
-func computeHighIntersection(h1, h2 *HighVariable) bool {
+func (t *HighIntersectTest) computeHighIntersection(h1, h2 *HighVariable) bool {
 	c1 := h1.getCover()
 	c2 := h2.getCover()
 	if c1 == nil || c2 == nil {
 		return false
 	}
 	for _, blk := range c1.IntersectList(c2, 2) {
-		if highBlockIntersection(h1, h2, blk) {
+		if t.highBlockIntersection(h1, h2, blk) {
 			return true
 		}
 	}
@@ -1345,7 +1420,7 @@ func (m *Merge) mergeByDatatype() {
 	for len(highlist) != 0 {
 		ct := highlist[0].Type()
 		highvec := []*HighVariable{highlist[0]}
-		rest := highlist[:0:0]
+		rest := highlist[:0]
 		for _, h := range highlist[1:] {
 			if h.Type() == ct {
 				highvec = append(highvec, h)
@@ -1368,11 +1443,14 @@ func (m *Merge) mergeLinear(highvec []*HighVariable) {
 		m.testCache.UpdateHigh(h)
 	}
 	sort.SliceStable(highvec, func(i, j int) bool { return compareHighByBlock(highvec[i], highvec[j]) })
+	// Only memberships change during this pass. Individual def/use ranges stay fixed.
+	m.testCache.covers = make(map[*Varnode]*Cover)
+	defer func() { m.testCache.covers = nil; m.testCache.intervals = nil }()
 	var highstack []*HighVariable
 	for _, high := range highvec {
 		// These cannot join either side of a speculative merge. Keep them
 		// out of the candidate list as well as skipping the current search.
-		if high.IsPersist() || high.IsInput() || high.IsAddrTied() {
+		if high.IsPersist() || high.IsInput() || high.IsAddrTied() || high.isExtraOut() || highIsolated(high) {
 			continue
 		}
 		placed := false

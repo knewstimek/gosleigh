@@ -198,7 +198,10 @@ func (cb *CoverBlock) Intersect(op2 *CoverBlock) int {
 	ustop := getOpUIndex(cb.stop)
 	u2start := getOpUIndex(op2.start)
 	u2stop := getOpUIndex(op2.stop)
+	return intersectRanges(ustart, ustop, u2start, u2stop)
+}
 
+func intersectRanges(ustart, ustop, u2start, u2stop uint64) int {
 	if ustart <= ustop {
 		if u2start <= u2stop {
 			// Both one-piece

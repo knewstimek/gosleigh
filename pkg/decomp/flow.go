@@ -125,23 +125,8 @@ func (out *Inspection) collectFlow(fd *pcode.Funcdata, regs map[string]string, q
 	s, _ := parseFlow(q.Flow)
 	var selected map[*pcode.PcodeOp]bool
 	var inputs []*pcode.Varnode
-	var calls map[*pcode.PcodeOp]*pcode.FuncCallSpecs
-	var jumps map[uint64]bool
-	if s.kind == "links" {
-		jumps = unresolvedJumps(fd)
-		db := pcode.NewActionDatabase()
-		db.BuildUniversalAction(nil)
-		db.BuildDefaultGroups()
-		a := db.SetCurrent("paramid")
-		a.Reset(fd)
-		a.Perform(fd)
-		calls = make(map[*pcode.PcodeOp]*pcode.FuncCallSpecs)
-		for i, n := 0, fd.NumCalls(); i < n; i++ {
-			if fc := fd.GetCallSpecs(i); fc != nil {
-				calls[fc.GetOp()] = fc
-			}
-		}
-	} else if s.kind != "" {
+	calls := session.calls
+	if s.kind != "" && s.kind != "links" {
 		selected, inputs = selectOps(session.lookup(s.id), s)
 	}
 	for _, v := range inputs {
@@ -150,73 +135,70 @@ func (out *Inspection) collectFlow(fd *pcode.Funcdata, regs map[string]string, q
 		}
 		out.Operations = append(out.Operations, Operation{Address: fd.BaseAddr().Offset, Block: -1, Opcode: "INPUT", Output: value(regs, v), Flow: &FlowInfo{References: v.NumDescend()}})
 	}
-	graph := fd.GetBasicBlocks()
-	for i := 0; i < graph.GetSize(); i++ {
-		b := graph.GetBlock(i)
-		for _, op := range b.Concrete().(*pcode.BlockBasic).Ops() {
-			if op.IsDead() || selected != nil && !selected[op] {
-				continue
-			}
-			if s.kind == "links" {
-				if jumps[op.Addr().Offset] || op.HaltType() != 0 {
-					continue
-				}
-				switch op.Code() {
-				case pcode.CPUI_CALL, pcode.CPUI_CALLIND, pcode.CPUI_RETURN:
-				default:
-					continue
-				}
-			}
-			code := op.Code().String()
-			if q.Opcode != "" && q.Opcode != code || !out.take(q) {
-				continue
-			}
-			info := &FlowInfo{}
-			row := Operation{Address: op.Addr().Offset, Block: int(b.Index()), Opcode: code, Flow: info}
-			for j := 0; j < op.NumInput(); j++ {
-				row.Inputs = append(row.Inputs, value(regs, op.Input(j)))
-			}
-			if v := op.Output(); v != nil {
-				row.Output = value(regs, v)
-				info.References = v.NumDescend()
-				if s.kind != "links" {
-					info.Expression = expression(regs, v)
-					focus := (s.kind == "def" || s.kind == "value" || s.kind == "origin") && v.CreateIndex() == s.id
-					info.Bounds = estimate(v, focus)
-				}
-			}
-			if s.kind == "links" {
-				l := &Link{}
-				info.Link = l
-				if fc := calls[op]; fc != nil {
-					l.Name = fc.GetName()
-					if slot, ok := fc.LockedReturn(); ok && row.Output == "" {
-						l.Returns = []string{storage(regs, slot.Addr.Space, slot.Addr.Offset, slot.Size)}
-					}
-					if addr := fc.GetEntryAddress(); op.Code() == pcode.CPUI_CALL && !addr.IsInvalid() {
-						l.Target = &addr.Offset
-					}
-				}
-				// Slot zero is the destination, including the return address on RETURN.
-				for j := 1; j < op.NumInput(); j++ {
-					x := expression(regs, op.Input(j))
-					if op.Code() == pcode.CPUI_RETURN {
-						l.Returns = append(l.Returns, x)
-					} else {
-						l.Arguments = append(l.Arguments, x)
-					}
-				}
-				if row.Output != "" {
-					l.Returns = []string{row.Output}
-				}
-				if fc := calls[op]; fc != nil && fc.IsNoReturn() {
-					l.NoReturn = true
-					l.Returns = nil
-					row.Output = ""
-				}
-			}
-			out.Operations = append(out.Operations, row)
+	visit := func(op *pcode.PcodeOp) bool {
+		b := op.Parent()
+		code := op.Code().String()
+		if q.Opcode != "" && q.Opcode != code || !out.take(q) {
+			return true
 		}
+		info := &FlowInfo{}
+		row := Operation{Address: op.Addr().Offset, Block: int(b.Index()), Opcode: code, Flow: info}
+		for j := 0; j < op.NumInput(); j++ {
+			row.Inputs = append(row.Inputs, value(regs, op.Input(j)))
+		}
+		if v := op.Output(); v != nil {
+			row.Output = value(regs, v)
+			info.References = v.NumDescend()
+			if s.kind != "links" {
+				info.Expression = expression(regs, v)
+				focus := (s.kind == "def" || s.kind == "value" || s.kind == "origin") && v.CreateIndex() == s.id
+				info.Bounds = estimate(v, focus)
+			}
+		}
+		if s.kind == "links" {
+			l := &Link{}
+			info.Link = l
+			if fc := calls[op]; fc != nil {
+				l.Name = fc.GetName()
+				if slot, ok := fc.LockedReturn(); ok && row.Output == "" {
+					l.Returns = []string{storage(regs, slot.Addr.Space, slot.Addr.Offset, slot.Size)}
+				}
+				if addr := fc.GetEntryAddress(); op.Code() == pcode.CPUI_CALL && !addr.IsInvalid() {
+					l.Target = &addr.Offset
+				}
+			}
+			// Slot zero is the destination, including the return address on RETURN.
+			for j := 1; j < op.NumInput(); j++ {
+				x := expression(regs, op.Input(j))
+				if op.Code() == pcode.CPUI_RETURN {
+					l.Returns = append(l.Returns, x)
+				} else {
+					l.Arguments = append(l.Arguments, x)
+				}
+			}
+			if row.Output != "" {
+				l.Returns = []string{row.Output}
+			}
+			if fc := calls[op]; fc != nil && fc.IsNoReturn() {
+				l.NoReturn = true
+				l.Returns = nil
+				row.Output = ""
+			}
+		}
+		out.Operations = append(out.Operations, row)
+		return true
+	}
+	switch {
+	case calls != nil:
+		for _, op := range session.sites {
+			visit(op)
+		}
+	case selected != nil:
+		for _, op := range session.ordered(selected) {
+			visit(op)
+		}
+	default:
+		session.allOps(visit)
 	}
 }
 

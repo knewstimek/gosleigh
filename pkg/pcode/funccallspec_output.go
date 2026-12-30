@@ -122,25 +122,30 @@ func (fc *FuncCallSpecs) CharacterizeAsOutput(addr address.Address, size int32) 
 	return retOutOther
 }
 
-// collectOutputTrialVarnodes returns the trial-indexed Varnodes for this call's
-// active output: for each output trial, the INDIRECT-creation output Varnode at
-// the trial's storage, or nil if no such varnode survives. Ghidra walks the ops
-// immediately preceding the CALL (previousOp); Gosleigh's PcodeOp.previousOp is
-// not linked, so we instead identify the call's INDIRECT-creation ops by their
-// IOP cause reference (input(1) -> GetIndirectCause == this call).
-// C++ parity: fspec.cc FuncCallSpecs::collectOutputTrialVarnodes.
-func (fc *FuncCallSpecs) collectOutputTrialVarnodes(data *Funcdata) []*Varnode {
+// Keep sequence order: two surviving definitions may match the same trial.
+// Output recovery only deletes these INDIRECTs, never adds new ones.
+func outputCreations(data *Funcdata) map[*PcodeOp][]*PcodeOp {
+	byCall := make(map[*PcodeOp][]*PcodeOp)
+	for _, chunk := range data.GetPcodeOpBank().sorted.chunks {
+		for _, op := range chunk {
+			if op.Code() != CPUI_INDIRECT || !op.IsIndirectCreation() || op.IsDead() {
+				continue
+			}
+			if ref := op.Input(1); ref != nil {
+				if cause := ref.GetIndirectCause(); cause != nil {
+					byCall[cause] = append(byCall[cause], op)
+				}
+			}
+		}
+	}
+	return byCall
+}
+
+func (fc *FuncCallSpecs) collectOutputTrialVarnodes(creations []*PcodeOp) []*Varnode {
 	active := fc.GetActiveOutput()
 	trialvn := make([]*Varnode, active.NumTrials())
-	for _, indop := range data.GetPcodeOpBank().AllOps() {
-		if indop == nil || indop.IsDead() {
-			continue
-		}
-		if indop.Code() != CPUI_INDIRECT || !indop.IsIndirectCreation() {
-			continue
-		}
-		cause := indop.Input(1)
-		if cause == nil || cause.GetIndirectCause() != fc.op {
+	for _, indop := range creations {
+		if indop.IsDead() {
 			continue
 		}
 		vn := indop.Output()
@@ -160,9 +165,9 @@ func (fc *FuncCallSpecs) collectOutputTrialVarnodes(data *Funcdata) []*Varnode {
 // checkOutputTrialUse marks each output trial active or inactive depending on
 // whether its INDIRECT-creation varnode survived data-flow/deadcode analysis.
 // C++ parity: fspec.cc FuncCallSpecs::checkOutputTrialUse.
-func (fc *FuncCallSpecs) checkOutputTrialUse(data *Funcdata) []*Varnode {
+func (fc *FuncCallSpecs) checkOutputTrialUse(creations []*PcodeOp) []*Varnode {
 	active := fc.GetActiveOutput()
-	trialvn := fc.collectOutputTrialVarnodes(data)
+	trialvn := fc.collectOutputTrialVarnodes(creations)
 	for i := 0; i < len(trialvn); i++ {
 		curtrial := active.Trial(i)
 		if curtrial == nil {

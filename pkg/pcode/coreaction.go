@@ -1496,12 +1496,16 @@ func (a *ActionActiveReturn) Apply(data *Funcdata) int {
 		return 0
 	}
 
+	var creations map[*PcodeOp][]*PcodeOp
 	for i := 0; i < data.NumCalls(); i++ {
 		fc := data.GetCallSpecs(i)
 		if fc == nil || !fc.IsOutputActive() {
 			continue
 		}
-		trialvn := fc.checkOutputTrialUse(data)
+		if creations == nil && fc.GetActiveOutput().NumTrials() != 0 {
+			creations = outputCreations(data)
+		}
+		trialvn := fc.checkOutputTrialUse(creations[fc.op])
 		fc.deriveOutputMap()
 		fc.buildOutputFromTrials(data, trialvn)
 		fc.ClearActiveOutput()
